@@ -5,7 +5,7 @@ $("testUploadForm").onsubmit=async ev=>{ev.preventDefault();const file=$("testFi
 async function editBalance(userId){
  const user=users.find(x=>String(x.id)===String(userId));if(!user)return;
  const value=prompt("Yangi balansni so‘mda kiriting. Hozirgi balans: "+money(user.balance),String(user.balance));if(value===null)return;
- const normalized=value.replace(/[\\s,]/g,"");if(!/^\\d+$/.test(normalized)){toast("Faqat butun son kiriting.");return}
+ const normalized=value.replaceAll(" ","").replaceAll(",","");if(!/^[0-9]+$/.test(normalized)){toast("Faqat butun son kiriting.");return}
  const amount=Number(normalized);if(!Number.isSafeInteger(amount)||amount>1000000000){toast("Miqdor noto‘g‘ri yoki limitdan katta.");return}
  if(!confirm((user.first_name||"Mijoz")+" balansini "+money(amount)+" qilib o‘zgartirasizmi?"))return;
  try{const d=await api("/admin/user/"+encodeURIComponent(userId)+"/balance",{method:"POST",body:JSON.stringify({balance:amount})});toast(d.message);await Promise.all([loadStats(),loadUsers()])}catch(e){toast(e.message)}
