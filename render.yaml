@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: referal-hamyon-miniapp
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      - key: BOT_TOKEN
+        sync: false
+      - key: BOT_USERNAME
+        sync: false
+      - key: ADMIN_ID
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: referal-hamyon-db
+          property: connectionString
+      - key: APP_URL
+        sync: false
+databases:
+  - name: referal-hamyon-db
+    plan: free
