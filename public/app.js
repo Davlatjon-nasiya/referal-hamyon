@@ -5,7 +5,7 @@ const money=n=>Number(n||0).toLocaleString("uz-UZ");
 function showPage(name){document.querySelectorAll(".page").forEach(x=>x.classList.toggle("hidden",x.id!=="page-"+name));document.querySelectorAll(".nav-item").forEach(x=>x.classList.toggle("active",x.dataset.page===name));}
 document.querySelectorAll(".nav-item").forEach(x=>x.onclick=()=>{if(x.dataset.page==="admin"){location.href="/admin.html";return;}showPage(x.dataset.page)});
 async function load(){try{me=await api("/me");$("adminNav").hidden=!me.isAdmin;$("name").textContent=me.name||"Avto Test";$("balance").textContent=money(me.balance);$("refs").textContent=me.referrals;$("pending").textContent=money(me.pending)+" so‘m";const r=await api("/referral");$("refLink").textContent=r.link}catch(e){toast(e.message)}}
-$("openAdmin").onclick=()=>{location.href=location.origin+"/admin.html"};
+
 $("share").onclick=()=>{const link=$("refLink").textContent;if(tg?.openTelegramLink)tg.openTelegramLink("https://t.me/share/url?url="+encodeURIComponent(link)+"&text="+encodeURIComponent("Avto Test botiga qo‘shiling va test yeching!"));else navigator.clipboard?.writeText(link).then(()=>toast("Havola nusxalandi."))};
 $("withdraw").onclick=async()=>{try{const d=await api("/withdraw",{method:"POST",body:JSON.stringify({amount:Number($("amount").value),method:$("method").value,detail:$("detail").value,phone:$("phone").value,consent:$("consent").checked})});toast(d.message);$("amount").value="";await load()}catch(e){if(e.data?.channel){toast(e.message);if(tg?.openTelegramLink)tg.openTelegramLink("https://t.me/"+e.data.channel.replace("@",""))}else toast(e.message)}};
 $("startTest").onclick=async()=>{try{questions=await api("/test");answers=Array(questions.length).fill(-1);renderQuiz()}catch(e){toast(e.message)}};
