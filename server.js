@@ -43,7 +43,7 @@ const webhookPath = `/telegram/${webhookSecret}`;
 let dbReady = false;
 app.use(bot.webhookCallback(webhookPath, { secretToken: webhookSecret }));
 app.get("/health",(_,res)=>res.status(dbReady?200:503).json({ok:dbReady}));
-async async function auth(req,res,next){try{const raw=req.headers["x-telegram-init-data"];if(!raw)return res.status(401).json({error:"Telegram orqali oching."});const user=require("./telegram-auth").validate(raw,process.env.BOT_TOKEN);if(!user)return res.status(401).json({error:"Telegram sessiyasi yaroqsiz."});req.tgUser=user;await upsertUser({from:user});next();}catch(e){console.error("API auth error",e);return res.status(401).json({error:"Avtorizatsiya xatosi."});}}
+async function auth(req,res,next){try{const raw=req.headers["x-telegram-init-data"];if(!raw)return res.status(401).json({error:"Telegram orqali oching."});const user=require("./telegram-auth").validate(raw,process.env.BOT_TOKEN);if(!user)return res.status(401).json({error:"Telegram sessiyasi yaroqsiz."});req.tgUser=user;await upsertUser({from:user});next();}catch(e){console.error("API auth error",e);return res.status(401).json({error:"Avtorizatsiya xatosi."});}}
 app.use("/api",auth);
 app.get("/api/me",async(req,res)=>{const id=Number(req.tgUser.id),[u,r,p]=await Promise.all([pool.query("SELECT balance,first_name FROM users WHERE id=$1",[id]),pool.query("SELECT COUNT(*)::int n FROM referrals WHERE inviter_id=$1",[id]),pool.query("SELECT COALESCE(SUM(amount),0)::bigint n FROM withdrawals WHERE user_id=$1 AND status='pending'",[id])]);res.json({balance:Number(u.rows[0]?.balance||0),referrals:r.rows[0].n,pending:Number(p.rows[0].n),name:u.rows[0]?.first_name||"",isAdmin:id===ADMIN_ID});});
 app.get("/api/referral",(req,res)=>res.json({link:`https://t.me/${process.env.BOT_USERNAME}?start=ref${req.tgUser.id}`}));
@@ -56,22 +56,36 @@ app.post("/api/admin/message",async(req,res)=>{if(Number(req.tgUser.id)!==ADMIN_
 app.post("/api/admin/channel",async(req,res)=>{if(Number(req.tgUser.id)!==ADMIN_ID)return res.status(403).json({error:"Ruxsat yo‘q."});const ch=String(req.body.channel||"").trim();if(ch&&!/^@[A-Za-z0-9_]{5,}$/.test(ch))return res.status(400).json({error:"Kanal @username ko‘rinishida bo‘lsin."});await pool.query("INSERT INTO settings(key,value) VALUES('required_channel',$1) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",[ch]);res.json({ok:true,message:"Kanal sozlamasi saqlandi."});});
 app.post("/api/withdraw",async(req,res)=>{const amount=Number(req.body.amount),method=String(req.body.method||"").slice(0,30),detail=String(req.body.detail||"").replace(/\D/g,""),phone=String(req.body.phone||"").trim().slice(0,30);if(req.body.consent!==true)return res.status(400).json({error:"Davom etish uchun rozilik bildiring."});if(!/^\+?[0-9\s()-]{9,20}$/.test(phone))return res.status(400).json({error:"Telefon raqamini to‘g‘ri kiriting."});if(!Number.isSafeInteger(amount)||amount<MIN_WITHDRAWAL||!method||!/^[0-9]{16,19}$/.test(detail))return res.status(400).json({error:`Eng kam yechish: ${MIN_WITHDRAWAL} so‘m. 16–19 xonali karta raqamini kiriting.`});const m=await isMember(Number(req.tgUser.id));if(!m.ok)return res.status(403).json({error:m.reason,channel:await getChannel()});const c=await pool.connect();try{await c.query("BEGIN");const u=await c.query("SELECT balance FROM users WHERE id=$1 FOR UPDATE",[Number(req.tgUser.id)]);if(!u.rowCount||Number(u.rows[0].balance)<amount){await c.query("ROLLBACK");return res.status(400).json({error:"Hamyonda mablag‘ yetarli emas."});}await c.query("UPDATE users SET balance=balance-$1,phone=$3 WHERE id=$2",[amount,Number(req.tgUser.id),phone]);const w=await c.query("INSERT INTO withdrawals(user_id,amount,payout_method,payout_detail,consent_at) VALUES($1,$2,$3,$4,NOW()) RETURNING id",[Number(req.tgUser.id),amount,method,detail]);await c.query("COMMIT");await bot.telegram.sendMessage(ADMIN_ID,`Yangi pul yechish #${w.rows[0].id}\nUser: ${req.tgUser.id}\nSumma: ${amount} so‘m\n${method}: ${detail}\n/pending`);res.json({ok:true,message:"So‘rov adminga yuborildi."});}catch(e){await c.query("ROLLBACK");res.status(500).json({error:"Server xatosi."});}finally{c.release();}});
 function parseQuestionDocument(raw,source){
- const text=String(raw||"").replace(/\r/g,"").replace(/[\u00a0\t]+/g," ").replace(/[ ]{2,}/g," ").trim();
- const starts=[...text.matchAll(/(?:^|\n)\s*(\d{1,3})[.)]\s+/g)];
- const blocks=[];
- for(let i=0;i<starts.length;i++){const start=starts[i].index+(starts[i][0].startsWith("\n")?1:0);const end=i+1<starts.length?starts[i+1].index:text.length;const block=text.slice(start,end).trim();if(block.length>15)blocks.push(block);}
+ const text=String(raw||"").replace(/\r/g,"").replace(/[\u00a0\t]+/g," ");
+ const keyAt=text.search(/JAVOBLAR\s+KALITI/i);
+ if(keyAt<0)throw new Error("Javoblar kaliti topilmadi.");
+ const questionText=text.slice(0,keyAt),keyText=text.slice(keyAt);
+ const answerMap=new Map();
+ for(const m of keyText.matchAll(/(?:^|[•\n\s])(\d{1,4})\.\s*([A-D])\b/g)){
+  answerMap.set(Number(m[1]),"ABCD".indexOf(m[2].toUpperCase()));
+ }
+ const starts=[...questionText.matchAll(/(?:^|\n)\s*(\d{1,4})[.)]\s+/g)];
  const out=[];
- for(const block of blocks){
-  const lines=block.split("\n").map(x=>x.trim()).filter(Boolean);if(!lines.length)continue;
-  const optStart=lines.findIndex(x=>/^[*+]?\s*[A-Da-d][).:-]\s+/.test(x));
-  if(optStart<1)continue;
-  const question=lines.slice(0,optStart).join(" ").replace(/^\d{1,3}[.)]\s*/,"").trim();
-  const optionLines=lines.slice(optStart).filter(x=>/^[*+]?\s*[A-Da-d][).:-]\s+/.test(x));
-  const options=[],letters="ABCD";let correct=-1;
-  for(const line of optionLines){const m=line.match(/^([*+])?\s*([A-Da-d])[).:-]\s+(.+)$/);if(!m)continue;const letter=m[2].toUpperCase();const idx=letters.indexOf(letter);if(idx<0)continue;options[idx]=m[3].trim();if(m[1])correct=idx;}
-  const answerLine=lines.find(x=>/^(?:javob|to‘g‘ri javob|togri javob|answer)\s*[:\-]/i.test(x));
-  if(answerLine){const m=answerLine.match(/\b([A-D])\b/i);if(m)correct=letters.indexOf(m[1].toUpperCase());}
-  if(question&&options.filter(Boolean).length>=2&&correct>=0)out.push({question,options:options.filter(Boolean),correct_index:correct,source_file:source});
+ for(let i=0;i<starts.length;i++){
+  const m=starts[i],number=Number(m[1]);
+  const from=m.index+(m[0].startsWith("\n")?1:0);
+  const to=i+1<starts.length?starts[i+1].index:questionText.length;
+  const block=questionText.slice(from,to).trim();
+  const lines=block.split("\n").map(x=>x.trim()).filter(Boolean);
+  const optionAt=lines.findIndex(x=>/^[A-Da-d][).:-]\s*/.test(x));
+  if(optionAt<1)continue;
+  const question=lines.slice(0,optionAt).join(" ").replace(/^\d{1,4}[.)]\s*/,"").trim();
+  const options=[];
+  let current=-1;
+  for(const line of lines.slice(optionAt)){
+   const om=line.match(/^([A-Da-d])[).:-]\s*(.*)$/);
+   if(om){current="ABCD".indexOf(om[1].toUpperCase());options[current]=om[2].trim();}
+   else if(current>=0)options[current]=(options[current]+" "+line).trim();
+  }
+  const correct=answerMap.get(number);
+  if(question&&options.length===4&&options.every(Boolean)&&Number.isInteger(correct)){
+   out.push({question,options,correct_index:correct,source_file:source});
+  }
  }
  return out;
 }
