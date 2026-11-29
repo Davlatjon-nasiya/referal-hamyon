@@ -157,6 +157,7 @@ async function main(){
  process.once("SIGINT",stop);process.once("SIGTERM",stop);
  try{
   await initDb();
+  await bot.telegram.setChatMenuButton(undefined,{type:"web_app",text:"🚘 Ilovani ochish",web_app:{url:APP_URL}});
   await bot.telegram.setWebhook(`${APP_URL}${webhookPath}`,{secret_token:webhookSecret,drop_pending_updates:true});
   dbReady=true;
   console.log("Database ready; Telegram webhook configured");
