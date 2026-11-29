@@ -3,7 +3,7 @@ function toast(s){$("toast").textContent=s;$("toast").style.display="block";setT
 async function api(path,opts={}){const r=await fetch("/api"+path,{...opts,headers:{"Content-Type":"application/json","X-Telegram-Init-Data":tg?.initData||"",...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Object.assign(new Error(d.error||"Xatolik"),{data:d});return d}
 const money=n=>Number(n||0).toLocaleString("uz-UZ");
 function showPage(name){document.querySelectorAll(".page").forEach(x=>x.classList.toggle("hidden",x.id!=="page-"+name));document.querySelectorAll(".nav-item").forEach(x=>x.classList.toggle("active",x.dataset.page===name));}
-document.querySelectorAll(".nav-item").forEach(x=>x.onclick=()=>showPage(x.dataset.page));
+document.querySelectorAll(".nav-item").forEach(x=>x.onclick=()=>{if(x.dataset.page==="admin"){location.href="/admin.html";return;}showPage(x.dataset.page)});
 async function load(){try{me=await api("/me");$("adminNav").hidden=!me.isAdmin;$("name").textContent=me.name||"Avto Test";$("balance").textContent=money(me.balance);$("refs").textContent=me.referrals;$("pending").textContent=money(me.pending)+" so‘m";const r=await api("/referral");$("refLink").textContent=r.link}catch(e){toast(e.message)}}
 $("openAdmin").onclick=()=>{location.href=location.origin+"/admin.html"};
 $("share").onclick=()=>{const link=$("refLink").textContent;if(tg?.openTelegramLink)tg.openTelegramLink("https://t.me/share/url?url="+encodeURIComponent(link)+"&text="+encodeURIComponent("Avto Test botiga qo‘shiling va test yeching!"));else navigator.clipboard?.writeText(link).then(()=>toast("Havola nusxalandi."))};
