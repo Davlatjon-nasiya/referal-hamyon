@@ -109,9 +109,9 @@ app.get("/api/test",async(req,res)=>{
  const total=await pool.query("SELECT COUNT(*)::int n FROM test_questions");
  const count=total.rows[0].n;
  if(req.query.ticket){
-  const ticket=Math.max(1,Number(req.query.ticket)||1),limit=10,offset=(ticket-1)*limit;
+  const ticket=Math.max(1,Math.min(100,Number(req.query.ticket)||1)),limit=10,offset=(ticket-1)*limit;
   const r=await pool.query("SELECT id,question,options FROM test_questions ORDER BY id LIMIT $1 OFFSET $2",[limit,offset]);
-  return res.json({questions:r.rows.map(x=>({id:x.id,q:x.question,a:x.options})),ticket,total:count,ticketCount:Math.ceil(count/10),mode:"ticket"});
+  return res.json({questions:r.rows.map(x=>({id:x.id,q:x.question,a:x.options})),ticket,total:count,ticketCount:Math.min(100,Math.ceil(count/10)),mode:"ticket"});
  }
  if(req.query.mode==="exam"){
   const r=await pool.query("SELECT id,question,options FROM test_questions ORDER BY RANDOM() LIMIT 20");
