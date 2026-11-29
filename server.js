@@ -34,7 +34,7 @@ bot.action(/^wd_(ok|no)_(\d+)$/,async ctx=>{if(ctx.from.id!==ADMIN_ID)return ctx
 const webhookSecret = crypto.createHash("sha256").update(process.env.BOT_TOKEN).digest("hex");
 const webhookPath = `/telegram/${webhookSecret}`;
 let dbReady = false;
-app.use(webhookPath, bot.webhookCallback(webhookPath, { secretToken: webhookSecret }));
+app.use(bot.webhookCallback(webhookPath, { secretToken: webhookSecret }));
 app.get("/health",(_,res)=>res.status(dbReady?200:503).json({ok:dbReady}));
 async function auth(req,res,next){try{const raw=req.headers["x-telegram-init-data"];if(!raw)return res.status(401).json({error:"Telegram orqali oching."});const user=require("./telegram-auth").validate(raw,process.env.BOT_TOKEN);if(!user)return res.status(401).json({error:"Telegram sessiyasi yaroqsiz."});req.tgUser=user;await upsertUser({from:user});next();}catch{return res.status(401).json({error:"Avtorizatsiya xatosi."});}}
 app.use("/api",auth);
