@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="uz"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>Hamyon</title><script src="https://telegram.org/js/telegram-web-app.js"></script><link rel="stylesheet" href="/style.css"></head>
+<body><main class="wrap">
+<header><div><div class="muted">Xush kelibsiz</div><h1 id="name">Hamyon</h1></div><div class="avatar">₸</div></header>
+<section class="wallet"><div class="muted">UMUMIY BALANS</div><div class="amount"><span id="balance">0</span><small>so‘m</small></div><div class="wallet-foot"><span>Har bir taklif uchun</span><b>+30 000 so‘m</b></div></section>
+<section class="stats"><div class="stat"><span>Takliflar</span><b id="refs">0</b></div><div class="stat"><span>Kutilayotgan</span><b id="pending">0 so‘m</b></div></section>
+<section class="panel"><h2>Do‘stlarni taklif qiling</h2><p>Do‘stingiz havola orqali botga birinchi marta kirsa, mukofot hamyoningizga qo‘shiladi.</p><div class="linkbox" id="refLink">Yuklanmoqda...</div><button class="primary" id="share">Havolani ulashish</button></section>
+<section class="panel"><h2>Hamyon amallari</h2><label>Yechiladigan summa (so‘m)<input id="amount" type="number" min="30000" placeholder="30000"></label><label>To‘lov turi<select id="method"><option>Uzcard</option><option>Humo</option><option>Payme</option><option>Click</option></select></label><label>Karta yoki hamyon rekviziti<input id="detail" placeholder="Karta raqami yoki telefon"></label><button class="primary" id="withdraw">Pul yechish</button><div class="hint">Pul yechish so‘rovi kanal a’zoligi tekshirilgach adminga yuboriladi. To‘lovni admin tasdiqlaydi.</div></section>
+<section class="panel" id="adminPanel" hidden><h2>⚙️ Admin sozlamalari</h2><label>Majburiy kanal username<input id="channel" placeholder="@kanal_username"></label><button class="secondary" id="saveChannel">Kanalni saqlash</button><div class="hint">Bot kanalga administrator qilib qo‘yilgan bo‘lishi kerak.</div></section>
+<section class="panel"><h2>🚘 Avto Test</h2><p>Yo‘l harakati qoidalari bo‘yicha qisqa sinov.</p><button class="secondary" id="startTest">Testni boshlash</button><div id="quiz"></div></section>
+<div id="toast"></div><footer>Hamyon • Referal dasturi</footer>
+</main><script src="/app.js"></script></body></html>
