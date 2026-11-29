@@ -106,8 +106,18 @@ app.post("/api/admin/tests/upload",upload.single("file"),async(req,res)=>{
 });
 app.get("/api/admin/tests",async(req,res)=>{if(Number(req.tgUser.id)!==ADMIN_ID)return res.status(403).json({error:"Ruxsat yo‘q."});const r=await pool.query("SELECT COUNT(*)::int total,COUNT(DISTINCT source_file)::int files FROM test_questions");res.json(r.rows[0]);});
 app.get("/api/test",async(req,res)=>{
- const batch=Math.max(0,Math.min(1000,Number(req.query.batch)||0)),limit=20,offset=batch*limit;
  const total=await pool.query("SELECT COUNT(*)::int n FROM test_questions");
+ const count=total.rows[0].n;
+ if(req.query.ticket){
+  const ticket=Math.max(1,Number(req.query.ticket)||1),limit=10,offset=(ticket-1)*limit;
+  const r=await pool.query("SELECT id,question,options FROM test_questions ORDER BY id LIMIT $1 OFFSET $2",[limit,offset]);
+  return res.json({questions:r.rows.map(x=>({id:x.id,q:x.question,a:x.options})),ticket,total:count,ticketCount:Math.ceil(count/10),mode:"ticket"});
+ }
+ if(req.query.mode==="exam"){
+  const r=await pool.query("SELECT id,question,options FROM test_questions ORDER BY RANDOM() LIMIT 20");
+  return res.json({questions:r.rows.map(x=>({id:x.id,q:x.question,a:x.options})),total:count,mode:"exam"});
+ }
+ const batch=Math.max(0,Math.min(1000,Number(req.query.batch)||0)),limit=20,offset=batch*limit;
  if(!total.rows[0].n){const demo=[["Svetoforning qizil chirog‘i nimani bildiradi?",["Harakatlanish mumkin","To‘xtash kerak","Tezlikni oshirish"],1],["Piyodalar o‘tish joyida haydovchi nima qiladi?",["Tezlikni oshiradi","Signal beradi","Piyodaga yo‘l beradi"],2],["Xavfsizlik kamaridan kim foydalanishi kerak?",["Faqat haydovchi","Haydovchi va yo‘lovchilar","Faqat old yo‘lovchi"],1],["Teng ahamiyatli chorrahada odatda kimga yo‘l beriladi?",["O‘ngdan kelayotgan transportga","Orqadagi mashinaga","Hech kimga"],0],["Mast holatda transport boshqarish mumkinmi?",["Ha","Yo‘q","Faqat kunduzi"],1]];return res.json({questions:demo.map((x,i)=>({id:-1-i,q:x[0],a:x[1]})),batch:0,total:5,hasNext:false});}
  const r=await pool.query("SELECT id,question,options FROM test_questions ORDER BY id LIMIT $1 OFFSET $2",[limit,offset]);
  res.json({questions:r.rows.map(x=>({id:x.id,q:x.question,a:x.options})),batch,total:total.rows[0].n,hasNext:offset+limit<total.rows[0].n});
@@ -118,7 +128,8 @@ app.post("/api/test/result",async(req,res)=>{
  let map=new Map();if(ids.every(id=>Number(id)<0)){const keys=[1,2,1,0,1];ids.forEach((id,i)=>map.set(String(id),keys[Math.abs(Number(id))-1]));}else{const r=await pool.query("SELECT id,correct_index FROM test_questions WHERE id=ANY($1::bigint[])",[ids]);if(r.rowCount!==ids.length)return res.status(400).json({error:"Savollar topilmadi."});map=new Map(r.rows.map(x=>[String(x.id),x.correct_index]));}
  const score=ids.reduce((n,id,i)=>n+(Number(answers[i])===map.get(String(id))?1:0),0);
  await pool.query("INSERT INTO test_results(user_id,score,total) VALUES($1,$2,$3)",[Number(req.tgUser.id),score,ids.length]);
- res.json({score,total:ids.length,passed:score>=Math.ceil(ids.length*.8)});
+ const review=ids.map((id,i)=>({id:Number(id),selected:Number(answers[i]),correct:map.get(String(id)),isCorrect:Number(answers[i])===map.get(String(id))}));
+ res.json({score,total:ids.length,passed:score>=Math.ceil(ids.length*.8),review});
 });
 async function main(){
  const server=app.listen(process.env.PORT||10000,()=>console.log("HTTP server listening"));
