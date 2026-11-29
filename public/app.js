@@ -4,7 +4,7 @@ async function api(path,opts={}){const r=await fetch("/api"+path,{...opts,header
 const money=n=>Number(n||0).toLocaleString("uz-UZ");
 function showPage(name){if(name==="tests"){window.scrollTo({top:0,behavior:"instant"});document.documentElement.scrollTop=0;document.body.scrollTop=0;}document.querySelectorAll(".page").forEach(x=>x.classList.toggle("hidden",x.id!=="page-"+name));document.querySelectorAll(".nav-item").forEach(x=>x.classList.toggle("active",x.dataset.page===name));}
 document.querySelectorAll(".nav-item").forEach(x=>x.onclick=()=>{if(x.dataset.page==="admin"){location.href="/admin.html";return;}showPage(x.dataset.page)});
-$("contactSupport").onclick=()=>{const link=$("refLink").textContent;const m=link.match(/https?:\\/\\/t\\.me\\/([^?]+)/);if(m&&tg?.openTelegramLink)tg.openTelegramLink("https://t.me/"+m[1]+"?start=support");else toast("Bot havolasi topilmadi.");};
+$("contactSupport").onclick=()=>{const link=$("refLink").textContent;const username=link.split("t.me/")[1]?.split("?")[0];if(username&&tg?.openTelegramLink)tg.openTelegramLink("https://t.me/"+username+"?start=support");else toast("Bot havolasi topilmadi.");};
 async function load(){try{me=await api("/me");$("adminNav").hidden=!me.isAdmin;$("name").textContent=me.name||"Avto Test";$("balance").textContent=money(me.balance);$("refs").textContent=me.referrals;$("pending").textContent=money(me.pending)+" so‘m";const r=await api("/referral");$("refLink").textContent=r.link;await loadTickets()}catch(e){toast(e.message)}}
 
 $("share").onclick=async()=>{try{const d=await api("/referral/send-poster",{method:"POST",body:JSON.stringify({})});toast(d.message);}catch(e){toast(e.message)}};
