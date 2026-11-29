@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="1100" viewBox="0 0 900 1100">
+<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#101a35"/><stop offset="1" stop-color="#372b83"/></linearGradient><linearGradient id="accent" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#48d6c7"/><stop offset="1" stop-color="#7c68ff"/></linearGradient></defs>
+<rect width="900" height="1100" rx="52" fill="url(#bg)"/><circle cx="760" cy="180" r="190" fill="#ffffff" opacity=".05"/><circle cx="110" cy="900" r="230" fill="#ffffff" opacity=".04"/>
+<rect x="70" y="70" width="760" height="960" rx="42" fill="none" stroke="#ffffff" stroke-opacity=".18" stroke-width="3"/>
+<text x="450" y="180" fill="#aebeff" font-family="Arial,sans-serif" font-size="34" font-weight="700" text-anchor="middle" letter-spacing="7">AVTO MAKTAB</text>
+<text x="450" y="330" fill="#ffffff" font-family="Arial,sans-serif" font-size="100" font-weight="800" text-anchor="middle">AVTO TEST</text>
+<text x="450" y="400" fill="#d9e2ff" font-family="Arial,sans-serif" font-size="38" text-anchor="middle">Bilimingizni sinang, haydovchilikka</text><text x="450" y="450" fill="#d9e2ff" font-family="Arial,sans-serif" font-size="38" text-anchor="middle">ishonch bilan tayyorlaning!</text>
+<rect x="135" y="530" width="630" height="250" rx="34" fill="url(#accent)"/>
+<text x="450" y="625" fill="#101a35" font-family="Arial,sans-serif" font-size="42" font-weight="700" text-anchor="middle">DO‘STINGIZNI TAKLIF QILING</text>
+<text x="450" y="720" fill="#ffffff" font-family="Arial,sans-serif" font-size="82" font-weight="900" text-anchor="middle">30 000 SO‘M</text>
+<text x="450" y="855" fill="#ffffff" font-family="Arial,sans-serif" font-size="34" text-anchor="middle">Har bir yangi taklif uchun bonus</text>
+<text x="450" y="925" fill="#b9c8ff" font-family="Arial,sans-serif" font-size="27" text-anchor="middle">100 ta bilet • Imtihon • Natijalar</text>
+<text x="450" y="985" fill="#ffffff" font-family="Arial,sans-serif" font-size="25" font-weight="700" text-anchor="middle">BOTGA QO‘SHILING VA TEST YECHING</text>
+</svg>
