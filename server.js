@@ -13,9 +13,9 @@ async function initDb(){
  await pool.query(`CREATE TABLE IF NOT EXISTS users(id BIGINT PRIMARY KEY,username TEXT,first_name TEXT,balance BIGINT NOT NULL DEFAULT 0,referred_by BIGINT,created_at TIMESTAMPTZ DEFAULT NOW());
  CREATE TABLE IF NOT EXISTS referrals(id BIGSERIAL PRIMARY KEY,inviter_id BIGINT NOT NULL,invited_id BIGINT UNIQUE NOT NULL,reward BIGINT NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW());
  CREATE TABLE IF NOT EXISTS withdrawals(id BIGSERIAL PRIMARY KEY,user_id BIGINT NOT NULL,amount BIGINT NOT NULL,payout_method TEXT NOT NULL,payout_detail TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',created_at TIMESTAMPTZ DEFAULT NOW());
- await pool.query("ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS consent_at TIMESTAMPTZ");
  CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS test_results(id BIGSERIAL PRIMARY KEY,user_id BIGINT NOT NULL,score INTEGER NOT NULL,total INTEGER NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW());`);
+ await pool.query("ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS consent_at TIMESTAMPTZ");
  await pool.query("INSERT INTO settings(key,value) VALUES('required_channel','') ON CONFLICT DO NOTHING");
 }
 async function upsertUser(ctx,refId=null){
