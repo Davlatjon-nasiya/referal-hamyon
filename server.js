@@ -3,6 +3,10 @@ const express = require("express");
 const { Pool } = require("pg");
 const { Telegraf, Markup } = require("telegraf");
 const crypto = require("crypto");
+const multer = require("multer");
+const pdfParse = require("pdf-parse");
+const mammoth = require("mammoth");
+const upload = multer({storage:multer.memoryStorage(),limits:{fileSize:15*1024*1024}});
 const required = ["BOT_TOKEN", "ADMIN_ID", "DATABASE_URL", "APP_URL"];
 for (const key of required) if (!process.env[key]) { console.error(`Missing environment variable: ${key}`); process.exit(1); }
 const app = express(); app.use(express.json({limit:"100kb"})); app.use(express.static("public"));
@@ -14,7 +18,8 @@ async function initDb(){
  CREATE TABLE IF NOT EXISTS referrals(id BIGSERIAL PRIMARY KEY,inviter_id BIGINT NOT NULL,invited_id BIGINT UNIQUE NOT NULL,reward BIGINT NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW());
  CREATE TABLE IF NOT EXISTS withdrawals(id BIGSERIAL PRIMARY KEY,user_id BIGINT NOT NULL,amount BIGINT NOT NULL,payout_method TEXT NOT NULL,payout_detail TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',created_at TIMESTAMPTZ DEFAULT NOW());
  CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS test_results(id BIGSERIAL PRIMARY KEY,user_id BIGINT NOT NULL,score INTEGER NOT NULL,total INTEGER NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW());`);
+ CREATE TABLE IF NOT EXISTS test_results(id BIGSERIAL PRIMARY KEY,user_id BIGINT NOT NULL,score INTEGER NOT NULL,total INTEGER NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW());
+ CREATE TABLE IF NOT EXISTS test_questions(id BIGSERIAL PRIMARY KEY,question TEXT NOT NULL,options JSONB NOT NULL,correct_index INTEGER NOT NULL,source_file TEXT,created_at TIMESTAMPTZ DEFAULT NOW());`);
  await pool.query("ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS consent_at TIMESTAMPTZ");
  await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT");
  await pool.query("INSERT INTO settings(key,value) VALUES('required_channel','') ON CONFLICT DO NOTHING");
@@ -50,9 +55,59 @@ app.post("/api/admin/message",async(req,res)=>{if(Number(req.tgUser.id)!==ADMIN_
 
 app.post("/api/admin/channel",async(req,res)=>{if(Number(req.tgUser.id)!==ADMIN_ID)return res.status(403).json({error:"Ruxsat yo‘q."});const ch=String(req.body.channel||"").trim();if(ch&&!/^@[A-Za-z0-9_]{5,}$/.test(ch))return res.status(400).json({error:"Kanal @username ko‘rinishida bo‘lsin."});await pool.query("INSERT INTO settings(key,value) VALUES('required_channel',$1) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value",[ch]);res.json({ok:true,message:"Kanal sozlamasi saqlandi."});});
 app.post("/api/withdraw",async(req,res)=>{const amount=Number(req.body.amount),method=String(req.body.method||"").slice(0,30),detail=String(req.body.detail||"").replace(/\D/g,""),phone=String(req.body.phone||"").trim().slice(0,30);if(req.body.consent!==true)return res.status(400).json({error:"Davom etish uchun rozilik bildiring."});if(!/^\+?[0-9\s()-]{9,20}$/.test(phone))return res.status(400).json({error:"Telefon raqamini to‘g‘ri kiriting."});if(!Number.isSafeInteger(amount)||amount<MIN_WITHDRAWAL||!method||!/^[0-9]{16,19}$/.test(detail))return res.status(400).json({error:`Eng kam yechish: ${MIN_WITHDRAWAL} so‘m. 16–19 xonali karta raqamini kiriting.`});const m=await isMember(Number(req.tgUser.id));if(!m.ok)return res.status(403).json({error:m.reason,channel:await getChannel()});const c=await pool.connect();try{await c.query("BEGIN");const u=await c.query("SELECT balance FROM users WHERE id=$1 FOR UPDATE",[Number(req.tgUser.id)]);if(!u.rowCount||Number(u.rows[0].balance)<amount){await c.query("ROLLBACK");return res.status(400).json({error:"Hamyonda mablag‘ yetarli emas."});}await c.query("UPDATE users SET balance=balance-$1,phone=$3 WHERE id=$2",[amount,Number(req.tgUser.id),phone]);const w=await c.query("INSERT INTO withdrawals(user_id,amount,payout_method,payout_detail,consent_at) VALUES($1,$2,$3,$4,NOW()) RETURNING id",[Number(req.tgUser.id),amount,method,detail]);await c.query("COMMIT");await bot.telegram.sendMessage(ADMIN_ID,`Yangi pul yechish #${w.rows[0].id}\nUser: ${req.tgUser.id}\nSumma: ${amount} so‘m\n${method}: ${detail}\n/pending`);res.json({ok:true,message:"So‘rov adminga yuborildi."});}catch(e){await c.query("ROLLBACK");res.status(500).json({error:"Server xatosi."});}finally{c.release();}});
-const questions=[{q:"Svetoforning qizil chirog‘i nimani bildiradi?",a:["Harakatlanish mumkin","To‘xtash kerak","Tezlikni oshirish"],c:1},{q:"Piyodalar o‘tish joyida haydovchi nima qiladi?",a:["Tezlikni oshiradi","Signal beradi","Piyodaga yo‘l beradi"],c:2},{q:"Xavfsizlik kamaridan kim foydalanishi kerak?",a:["Faqat haydovchi","Haydovchi va yo‘lovchilar","Faqat old yo‘lovchi"],c:1},{q:"Teng ahamiyatli chorrahada odatda kimga yo‘l beriladi?",a:["O‘ngdan kelayotgan transportga","Orqadagi mashinaga","Hech kimga"],c:0},{q:"Mast holatda transport boshqarish mumkinmi?",a:["Ha","Yo‘q","Faqat kunduzi"],c:1}];
-app.get("/api/test",(_,res)=>res.json(questions.map(({q,a})=>({q,a}))));
-app.post("/api/test/result",async(req,res)=>{const a=req.body.answers;if(!Array.isArray(a)||a.length!==questions.length)return res.status(400).json({error:"Javoblar to‘liq emas."});const score=a.reduce((n,v,i)=>n+(Number(v)===questions[i].c?1:0),0);await pool.query("INSERT INTO test_results(user_id,score,total) VALUES($1,$2,$3)",[Number(req.tgUser.id),score,questions.length]);res.json({score,total:questions.length,passed:score>=4});});
+function parseQuestionDocument(raw,source){
+ const text=String(raw||"").replace(/\r/g,"").replace(/[\u00a0\t]+/g," ").replace(/[ ]{2,}/g," ").trim();
+ const starts=[...text.matchAll(/(?:^|\n)\s*(\d{1,3})[.)]\s+/g)];
+ const blocks=[];
+ for(let i=0;i<starts.length;i++){const start=starts[i].index+(starts[i][0].startsWith("\n")?1:0);const end=i+1<starts.length?starts[i+1].index:text.length;const block=text.slice(start,end).trim();if(block.length>15)blocks.push(block);}
+ const out=[];
+ for(const block of blocks){
+  const lines=block.split("\n").map(x=>x.trim()).filter(Boolean);if(!lines.length)continue;
+  const optStart=lines.findIndex(x=>/^[*+]?\s*[A-Da-d][).:-]\s+/.test(x));
+  if(optStart<1)continue;
+  const question=lines.slice(0,optStart).join(" ").replace(/^\d{1,3}[.)]\s*/,"").trim();
+  const optionLines=lines.slice(optStart).filter(x=>/^[*+]?\s*[A-Da-d][).:-]\s+/.test(x));
+  const options=[],letters="ABCD";let correct=-1;
+  for(const line of optionLines){const m=line.match(/^([*+])?\s*([A-Da-d])[).:-]\s+(.+)$/);if(!m)continue;const letter=m[2].toUpperCase();const idx=letters.indexOf(letter);if(idx<0)continue;options[idx]=m[3].trim();if(m[1])correct=idx;}
+  const answerLine=lines.find(x=>/^(?:javob|to‘g‘ri javob|togri javob|answer)\s*[:\-]/i.test(x));
+  if(answerLine){const m=answerLine.match(/\b([A-D])\b/i);if(m)correct=letters.indexOf(m[1].toUpperCase());}
+  if(question&&options.filter(Boolean).length>=2&&correct>=0)out.push({question,options:options.filter(Boolean),correct_index:correct,source_file:source});
+ }
+ return out;
+}
+app.post("/api/admin/tests/upload",upload.single("file"),async(req,res)=>{
+ if(Number(req.tgUser.id)!==ADMIN_ID)return res.status(403).json({error:"Ruxsat yo‘q."});
+ if(!req.file)return res.status(400).json({error:"PDF yoki Word faylni tanlang."});
+ const name=req.file.originalname||"test";
+ try{
+  let extracted="";
+  if(req.file.mimetype==="application/pdf"||/\.pdf$/i.test(name)){const data=await pdfParse(req.file.buffer);extracted=data.text;}
+  else if(/\.docx$/i.test(name)||req.file.mimetype.includes("wordprocessingml")){const data=await mammoth.extractRawText({buffer:req.file.buffer});extracted=data.value;}
+  else return res.status(400).json({error:"Faqat PDF yoki DOCX format qabul qilinadi."});
+  const parsed=parseQuestionDocument(extracted,name);
+  if(!parsed.length)return res.status(400).json({error:"Savollar topilmadi. Format: 1. Savol, A) javob, B) javob, *C) to‘g‘ri javob, D) javob. To‘g‘ri javob * yoki + bilan belgilanadi."});
+  const c=await pool.connect();try{await c.query("BEGIN");for(const q of parsed)await c.query("INSERT INTO test_questions(question,options,correct_index,source_file) VALUES($1,$2,$3,$4)",[q.question,JSON.stringify(q.options),q.correct_index,name]);await c.query("COMMIT");}catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}
+  res.json({ok:true,added:parsed.length,message:parsed.length+" ta savol testlar bazasiga qo‘shildi."});
+ }catch(e){console.error("Test upload error",e);res.status(500).json({error:"Faylni o‘qishda xatolik. PDF yoki DOCX faylni tekshiring."});}
+});
+app.get("/api/admin/tests",async(req,res)=>{if(Number(req.tgUser.id)!==ADMIN_ID)return res.status(403).json({error:"Ruxsat yo‘q."});const r=await pool.query("SELECT COUNT(*)::int total,COUNT(DISTINCT source_file)::int files FROM test_questions");res.json(r.rows[0]);});
+app.get("/api/test",async(req,res)=>{
+ const batch=Math.max(0,Math.min(1000,Number(req.query.batch)||0)),limit=20,offset=batch*limit;
+ const total=await pool.query("SELECT COUNT(*)::int n FROM test_questions");
+ if(!total.rows[0].n){return res.json({questions:[{id:0,q:"Svetoforning qizil chirog‘i nimani bildiradi?",a:["Harakatlanish mumkin","To‘xtash kerak","Tezlikni oshirish"],c:1},{id:0,q:"Piyodalar o‘tish joyida haydovchi nima qiladi?",a:["Tezlikni oshiradi","Signal beradi","Piyodaga yo‘l beradi"],c:2}],batch:0,total:2,hasNext:false,notice:"Admin test faylini yuklaguncha namunaviy savollar."});}
+ const r=await pool.query("SELECT id,question,options FROM test_questions ORDER BY id LIMIT $1 OFFSET $2",[limit,offset]);
+ res.json({questions:r.rows.map(x=>({id:x.id,q:x.question,a:x.options})),batch,total:total.rows[0].n,hasNext:offset+limit<total.rows[0].n});
+});
+app.post("/api/test/result",async(req,res)=>{
+ const ids=req.body.questionIds,answers=req.body.answers;
+ if(!Array.isArray(ids)||!Array.isArray(answers)||!ids.length||ids.length!==answers.length||ids.length>20)return res.status(400).json({error:"Test javoblari noto‘g‘ri."});
+ const r=await pool.query("SELECT id,correct_index FROM test_questions WHERE id=ANY($1::bigint[])",[ids]);
+ if(r.rowCount!==ids.length)return res.status(400).json({error:"Savollar topilmadi."});
+ const map=new Map(r.rows.map(x=>[String(x.id),x.correct_index]));
+ const score=ids.reduce((n,id,i)=>n+(Number(answers[i])===map.get(String(id))?1:0),0);
+ await pool.query("INSERT INTO test_results(user_id,score,total) VALUES($1,$2,$3)",[Number(req.tgUser.id),score,ids.length]);
+ res.json({score,total:ids.length,passed:score>=Math.ceil(ids.length*.8)});
+});
 async function main(){
  const server=app.listen(process.env.PORT||10000,()=>console.log("HTTP server listening"));
  const stop=()=>{server.close();pool.end();};
