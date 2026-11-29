@@ -2,6 +2,7 @@ require("dotenv").config();
 const express = require("express");
 const { Pool } = require("pg");
 const { Telegraf, Markup } = require("telegraf");
+const crypto = require("crypto");
 const required = ["BOT_TOKEN", "ADMIN_ID", "DATABASE_URL", "APP_URL"];
 for (const key of required) if (!process.env[key]) { console.error(`Missing environment variable: ${key}`); process.exit(1); }
 const app = express(); app.use(express.json({limit:"100kb"})); app.use(express.static("public"));
@@ -30,7 +31,11 @@ bot.command("id",ctx=>ctx.reply(`Telegram ID: ${ctx.from.id}`));
 bot.command("admin",async ctx=>{if(ctx.from.id!==ADMIN_ID)return ctx.reply("Ruxsat yo‘q.");const [u,b,w]=await Promise.all([pool.query("SELECT COUNT(*)::int n FROM users"),pool.query("SELECT COALESCE(SUM(balance),0)::bigint n FROM users"),pool.query("SELECT COUNT(*)::int n FROM withdrawals WHERE status='pending'")]);ctx.reply(`Foydalanuvchilar: ${u.rows[0].n}\nJami balans: ${b.rows[0].n} so‘m\nKutilayotgan yechishlar: ${w.rows[0].n}`);});
 bot.command("pending",async ctx=>{if(ctx.from.id!==ADMIN_ID)return;const r=await pool.query("SELECT * FROM withdrawals WHERE status='pending' ORDER BY id LIMIT 20");if(!r.rowCount)return ctx.reply("Kutilayotgan so‘rov yo‘q.");for(const w of r.rows)await ctx.reply(`#${w.id} | user ${w.user_id} | ${w.amount} so‘m\n${w.payout_method}: ${w.payout_detail}`,Markup.inlineKeyboard([[Markup.button.callback("Tasdiqlash",`wd_ok_${w.id}`),Markup.button.callback("Rad etish",`wd_no_${w.id}`)]]));});
 bot.action(/^wd_(ok|no)_(\d+)$/,async ctx=>{if(ctx.from.id!==ADMIN_ID)return ctx.answerCbQuery("Ruxsat yo‘q.");const id=Number(ctx.match[2]),ok=ctx.match[1]==="ok",c=await pool.connect();try{await c.query("BEGIN");const q=await c.query("SELECT * FROM withdrawals WHERE id=$1 FOR UPDATE",[id]);if(!q.rowCount||q.rows[0].status!=="pending"){await c.query("ROLLBACK");return ctx.answerCbQuery("Avval ko‘rib chiqilgan.");}const w=q.rows[0];if(ok)await c.query("UPDATE withdrawals SET status='paid' WHERE id=$1",[id]);else{await c.query("UPDATE withdrawals SET status='rejected' WHERE id=$1",[id]);await c.query("UPDATE users SET balance=balance+$1 WHERE id=$2",[w.amount,w.user_id]);}await c.query("COMMIT");await ctx.editMessageText(`So‘rov #${id}: ${ok?"to‘landi deb belgilandi":"rad etildi, balans qaytarildi"}.`);try{await bot.telegram.sendMessage(w.user_id,ok?"Pul so‘rovingiz to‘landi deb belgilandi.":"So‘rov rad etildi. Mablag‘ hamyoningizga qaytarildi.");}catch{}await ctx.answerCbQuery("Bajarildi");}catch(e){await c.query("ROLLBACK");await ctx.answerCbQuery("Xatolik");}finally{c.release();}});
-app.get("/health",(_,res)=>res.json({ok:true}));
+const webhookSecret = crypto.createHash("sha256").update(process.env.BOT_TOKEN).digest("hex");
+const webhookPath = `/telegram/${webhookSecret}`;
+let dbReady = false;
+app.use(webhookPath, bot.webhookCallback(webhookPath, { secretToken: webhookSecret }));
+app.get("/health",(_,res)=>res.status(dbReady?200:503).json({ok:dbReady}));
 async function auth(req,res,next){try{const raw=req.headers["x-telegram-init-data"];if(!raw)return res.status(401).json({error:"Telegram orqali oching."});const user=require("./telegram-auth").validate(raw,process.env.BOT_TOKEN);if(!user)return res.status(401).json({error:"Telegram sessiyasi yaroqsiz."});req.tgUser=user;await upsertUser({from:user});next();}catch{return res.status(401).json({error:"Avtorizatsiya xatosi."});}}
 app.use("/api",auth);
 app.get("/api/me",async(req,res)=>{const id=Number(req.tgUser.id),[u,r,p]=await Promise.all([pool.query("SELECT balance,first_name FROM users WHERE id=$1",[id]),pool.query("SELECT COUNT(*)::int n FROM referrals WHERE inviter_id=$1",[id]),pool.query("SELECT COALESCE(SUM(amount),0)::bigint n FROM withdrawals WHERE user_id=$1 AND status='pending'",[id])]);res.json({balance:Number(u.rows[0]?.balance||0),referrals:r.rows[0].n,pending:Number(p.rows[0].n),name:u.rows[0]?.first_name||"",isAdmin:id===ADMIN_ID});});
@@ -40,5 +45,15 @@ app.post("/api/withdraw",async(req,res)=>{const amount=Number(req.body.amount),m
 const questions=[{q:"Svetoforning qizil chirog‘i nimani bildiradi?",a:["Harakatlanish mumkin","To‘xtash kerak","Tezlikni oshirish"],c:1},{q:"Piyodalar o‘tish joyida haydovchi nima qiladi?",a:["Tezlikni oshiradi","Signal beradi","Piyodaga yo‘l beradi"],c:2},{q:"Xavfsizlik kamaridan kim foydalanishi kerak?",a:["Faqat haydovchi","Haydovchi va yo‘lovchilar","Faqat old yo‘lovchi"],c:1},{q:"Teng ahamiyatli chorrahada odatda kimga yo‘l beriladi?",a:["O‘ngdan kelayotgan transportga","Orqadagi mashinaga","Hech kimga"],c:0},{q:"Mast holatda transport boshqarish mumkinmi?",a:["Ha","Yo‘q","Faqat kunduzi"],c:1}];
 app.get("/api/test",(_,res)=>res.json(questions.map(({q,a})=>({q,a}))));
 app.post("/api/test/result",async(req,res)=>{const a=req.body.answers;if(!Array.isArray(a)||a.length!==questions.length)return res.status(400).json({error:"Javoblar to‘liq emas."});const score=a.reduce((n,v,i)=>n+(Number(v)===questions[i].c?1:0),0);await pool.query("INSERT INTO test_results(user_id,score,total) VALUES($1,$2,$3)",[Number(req.tgUser.id),score,questions.length]);res.json({score,total:questions.length,passed:score>=4});});
-async function main(){await initDb();await bot.launch();const server=app.listen(process.env.PORT||10000,()=>console.log("Server started"));const stop=()=>{bot.stop("SIGTERM");server.close();pool.end();};process.once("SIGINT",stop);process.once("SIGTERM",stop);}
-main().catch(e=>{console.error(e);process.exit(1);});
+async function main(){
+ const server=app.listen(process.env.PORT||10000,()=>console.log("HTTP server listening"));
+ const stop=()=>{server.close();pool.end();};
+ process.once("SIGINT",stop);process.once("SIGTERM",stop);
+ try{
+  await initDb();
+  await bot.telegram.setWebhook(`${APP_URL}${webhookPath}`,{secret_token:webhookSecret,drop_pending_updates:true});
+  dbReady=true;
+  console.log("Database ready; Telegram webhook configured");
+ }catch(e){console.error("Startup initialization failed:",e);process.exitCode=1;}
+}
+main();
