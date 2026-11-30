@@ -88,7 +88,14 @@ input:focus,select:focus{border-color:var(--accent);outline:none}
 .ticket{position:relative;background:var(--card);border:1px solid var(--line);color:var(--text);min-height:90px;margin:0;display:flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden}
 .ticket small{color:var(--muted)}
 .ticket b{font-size:25px}
-.ticket i{position:absolute;right:0;top:0;background:var(--ok);color:#fff;border-radius:0 13px 0 10px;padding:3px 7px;font-size:10px;font-style:normal}
+.ticket i{position:absolute;right:0;top:0;background:var(--chip);color:var(--muted);border-radius:0 13px 0 10px;padding:3px 7px;font-size:10px;font-style:normal}
+.ticket.done{border-color:#2f9d6a}.ticket.fail{border-color:#d9822b}
+.ticket.done i{background:var(--ok);color:#fff}.ticket.fail i{background:#d9822b;color:#fff}
+.continue-btn{margin:0 0 14px}
+.progress{height:6px;border-radius:6px;background:var(--chip);overflow:hidden;margin-top:10px}
+.progress i{display:block;height:100%;width:0;background:linear-gradient(90deg,#8a76ff,#2fb574);transition:width .25s}
+.quiz-nav{display:grid;grid-template-columns:1fr 1.6fr;gap:10px}
+#quizCounter.warn{color:#ff6b6b;font-weight:700}
 .quiz-head{display:flex;align-items:center;justify-content:space-between;background:var(--card);border-radius:14px;padding:8px}
 .quiz-head>div{text-align:center;display:flex;flex-direction:column}
 .quiz-head small{color:var(--muted);font-size:11px}
@@ -104,8 +111,20 @@ input:focus,select:focus{border-color:var(--accent);outline:none}
 .answer-options{display:grid;gap:8px}
 .answer{margin:0;background:var(--card);color:var(--text);text-align:left;border:1px solid var(--line2);line-height:1.4}
 .answer.selected{background:var(--accent2);border-color:#9a8cff;color:#fff}
-.result-score{font-size:26px;font-weight:800}
-.result-dots{display:grid;grid-template-columns:repeat(10,1fr);gap:5px;margin:15px 0}
+.result-panel{text-align:center}
+.result-ring{--p:0;--c:var(--ok);width:124px;height:124px;border-radius:50%;margin:6px auto 14px;display:grid;place-items:center;background:radial-gradient(closest-side,var(--card) 79%,transparent 81%),conic-gradient(var(--c) calc(var(--p)*1%),var(--chip) 0)}
+.result-ring.bad{--c:var(--bad)}
+.result-ring b{font-size:27px;font-weight:850}
+.result-score{font-size:20px;font-weight:800}
+.review-list{text-align:left;margin-top:14px;display:grid;gap:10px}
+.review-item{border:1px solid var(--line);border-left:4px solid var(--ok);border-radius:12px;padding:12px;background:var(--card2)}
+.review-item.bad{border-left-color:var(--bad)}
+.review-q{font-weight:700;margin-bottom:8px;line-height:1.4}
+.review-opt{padding:7px 9px;border-radius:8px;font-size:13px;color:var(--sub);line-height:1.4}
+.review-opt.correct{background:#2fb57433;color:var(--text);font-weight:600}
+.review-opt.wrong{background:#e5484d33;color:var(--text)}
+.review-item small{display:block;margin-top:6px;color:var(--muted)}
+.result-dots{display:grid;grid-template-columns:repeat(10,1fr);gap:5px;margin:15px 0;text-align:center}
 .result-dots span{border:1px solid #38a46d;border-radius:50%;text-align:center;padding:7px 0;font-size:12px}
 .result-dots .bad{border-color:var(--bad);color:#f88}
 .result-dots .good{color:#5dca8a}
