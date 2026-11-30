@@ -68,6 +68,7 @@ app.use("/api",rateLimit(120,60000));
 app.use("/api/withdraw",rateLimit(5,600000));
 app.use("/api/referral/prepare-share",rateLimit(10,60000));
 app.use("/api/referral/send-poster",rateLimit(5,60000));
+const adminExtra=require("./admin-extra")({app,pool,bot,ADMIN_ID,APP_URL});
 app.get("/api/pro/status",async(req,res)=>{const p=await hasActivePro(req.tgUser.id);res.json({active:!!p.active,expiresAt:p.expires_at||null,price:10,days:30});});
 app.post("/api/pro/invoice",async(req,res)=>{try{const userId=Number(req.tgUser.id),payload="avtopro:"+userId+":"+crypto.randomBytes(8).toString("hex");const link=await bot.telegram.callApi("createInvoiceLink",{title:"AVTO MAKTAB PRO",description:"30 kunlik PRO testlar obunasi",payload,currency:"XTR",prices:[{label:"30 kunlik PRO",amount:10}]});res.json({url:link});}catch(e){console.error("PRO invoice error",e);res.status(500).json({error:"To‘lov oynasini yaratib bo‘lmadi. Qayta urinib ko‘ring."});}});
 app.get("/api/me",async(req,res)=>{const id=Number(req.tgUser.id),[u,r,p]=await Promise.all([pool.query("SELECT balance,first_name FROM users WHERE id=$1",[id]),pool.query("SELECT COUNT(*)::int n FROM referrals WHERE inviter_id=$1",[id]),pool.query("SELECT COALESCE(SUM(amount),0)::bigint n FROM withdrawals WHERE user_id=$1 AND status='pending'",[id])]);const walletNumber=maskedWallet(id);res.json({balance:Number(u.rows[0]?.balance||0),referrals:r.rows[0].n,pending:Number(p.rows[0].n),name:u.rows[0]?.first_name||"",walletNumber,botUsername:String(process.env.BOT_USERNAME||"").trim().replace(/^@+/,""),isAdmin:id===ADMIN_ID});});
@@ -166,6 +167,7 @@ async function main(){
  process.once("SIGINT",stop);process.once("SIGTERM",stop);
  try{
   await initDb();
+  await adminExtra.init();
   await bot.telegram.setChatMenuButton(undefined,{type:"web_app",text:"🚘 Ilovani ochish",web_app:{url:APP_URL}});
   await bot.telegram.setWebhook(`${APP_URL}${webhookPath}`,{secret_token:webhookSecret,drop_pending_updates:true});
   dbReady=true;
