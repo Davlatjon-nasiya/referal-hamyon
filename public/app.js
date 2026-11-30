@@ -15,13 +15,84 @@ $("copyLink").onclick=async()=>{const t=$("refLink").textContent;if(!t.startsWit
 $("share").onclick=async()=>{try{if(!tg?.shareMessage)throw new Error("Telegram ilovangiz rasmli ulashishni qo‘llamaydi. Telegramni yangilang.");const prepared=await api("/referral/prepare-share",{method:"POST",body:JSON.stringify({})});tg.shareMessage(prepared.id,ok=>{if(ok)toast("Rasm va referal havola Telegram orqali yuborildi.");else toast("Ulashish bekor qilindi yoki yuborilmadi.");});}catch(e){toast(e.message||"Ulashishda xatolik.");}};
 $("withdraw").onclick=async()=>{const btn=$("withdraw");if(btn.disabled)return;btn.disabled=true;try{const d=await api("/withdraw",{method:"POST",body:JSON.stringify({amount:Number($("amount").value),method:$("method").value,detail:$("detail").value,phone:$("phone").value,consent:$("consent").checked})});tap("ok");toast(d.message);$("amount").value="";$("consent").checked=false;await load()}catch(e){if(e.data?.channel){toast(e.message);if(tg?.openTelegramLink)tg.openTelegramLink("https://t.me/"+e.data.channel.replace("@",""))}else{tap("err");toast(e.message)}}finally{btn.disabled=false}};
 $("detail").oninput=e=>{const d=e.target.value.replace(/\D/g,"").slice(0,19);e.target.value=d.replace(/(.{4})/g,"$1 ").trim()};
-async function loadTickets(){try{const d=await api("/test?ticket=1");const n=Math.min(100,d.ticketCount||Math.ceil(d.total/10));$("ticketProgress").textContent="1 / "+n;$("questionProgress").textContent="0 / "+d.total;const g=$("ticketGrid");g.innerHTML="";if(!n){g.innerHTML='<p class="empty">Hozircha savollar yuklanmagan. Keyinroq qaytib ko‘ring.</p>'}for(let i=1;i<=n;i++){const b=document.createElement("button");b.className="ticket";b.innerHTML="<small>Bilet</small><b>"+i+"</b><i>Free</i>";b.onclick=()=>loadTicket(i);g.append(b)}window.scrollTo({top:0,behavior:"instant"});document.documentElement.scrollTop=0;document.body.scrollTop=0;}catch(e){toast(e.message)}}
+const uid=tg?.initDataUnsafe?.user?.id||"anon",SKEY="avtotest:v1:"+uid,PASS=.8;
+let prog={tickets:{},exam:null},ticketN=0,lastReview=[],resultQuestions=[],submitting=false;
+try{prog={...prog,...JSON.parse(localStorage.getItem(SKEY)||"{}")}}catch{}
+const saveProg=()=>{try{localStorage.setItem(SKEY,JSON.stringify(prog))}catch{}};
+const isPass=r=>!!r&&r.best>=Math.ceil(r.total*PASS);
+const fmt=s=>Math.floor(s/60)+":"+String(s%60).padStart(2,"0");
+function confirmBox(msg,cb){if(tg?.showConfirm)tg.showConfirm(msg,cb);else cb(window.confirm(msg))}
+function updateExamInfo(){const e=prog.exam;$("examInfo").textContent="20 ta savol • 25 daqiqa"+(e?" • Eng yaxshi: "+e.best+"/"+e.total:"")}
+function renderTickets(){
+ const g=$("ticketGrid");g.innerHTML="";
+ const keys=Object.keys(prog.tickets).filter(k=>+k>=1&&+k<=ticketN);
+ $("ticketProgress").textContent=keys.length+" / "+ticketN;
+ const avg=keys.length?Math.round(keys.reduce((s,k)=>s+prog.tickets[k].best/prog.tickets[k].total,0)/keys.length*100):null;
+ $("questionProgress").textContent=avg===null?"—":avg+"%";
+ if(!ticketN){g.innerHTML='<p class="empty">Hozircha savollar yuklanmagan. Keyinroq qaytib ko‘ring.</p>';$("continueTicket").classList.add("hidden");return}
+ let next=0;for(let i=1;i<=ticketN;i++)if(!prog.tickets[i]){next=i;break}
+ $("continueTicket").classList.toggle("hidden",!next);
+ if(next)$("continueTicket").textContent="▶ Davom etish: Bilet "+next;
+ for(let i=1;i<=ticketN;i++){const r=prog.tickets[i],b=document.createElement("button");b.className="ticket"+(r?(isPass(r)?" done":" fail"):"");b.innerHTML="<small>Bilet</small><b>"+i+"</b><i>"+(r?(isPass(r)?"✓ ":"")+r.best+"/"+r.total:"Yangi")+"</i>";b.onclick=()=>loadTicket(i);g.append(b)}
+}
+async function loadTickets(){try{const d=await api("/test?ticket=1");ticketN=Math.min(100,d.ticketCount||Math.ceil(d.total/10));renderTickets();updateExamInfo();window.scrollTo({top:0,behavior:"instant"});document.documentElement.scrollTop=0;document.body.scrollTop=0}catch(e){toast(e.message)}}
 async function loadTicket(n){try{const d=await api("/test?ticket="+n);if(!d.questions.length)return toast("Bu biletda savollar yo‘q.");mode="ticket";ticket=n;questions=d.questions;answers=Array(questions.length).fill(-1);current=0;openQuiz("Bilet "+n);renderQuestion()}catch(e){toast(e.message)}}
-async function startExam(){try{const d=await api("/test?mode=exam");if(!d.questions.length)return toast("Admin hali savol yuklamagan.");mode="exam";questions=d.questions;answers=Array(questions.length).fill(-1);current=0;secondsLeft=1500;openQuiz("Imtihon");clearInterval(examTimer);examTimer=setInterval(()=>{secondsLeft--;if(secondsLeft<=0){clearInterval(examTimer);submitTest(true);return}$("quizCounter").textContent=Math.floor(secondsLeft/60)+":"+String(secondsLeft%60).padStart(2,"0")},1000);renderQuestion()}catch(e){toast(e.message)}}
-function openQuiz(t){$("testCategories").classList.add("hidden");$("ticketHome").classList.add("hidden");$("resultScreen").classList.add("hidden");$("quizScreen").classList.remove("hidden");$("quizTitle").textContent=t}
-function renderQuestion(){const q=questions[current];$("questionText").textContent=q.q;$("quizCounter").textContent=mode==="exam"?$("quizCounter").textContent:"Savol "+(current+1)+" dan "+questions.length;$("questionNumbers").innerHTML="";questions.forEach((_,i)=>{const b=document.createElement("button");b.className="number "+(answers[i]>=0?"answered ":"")+(i===current?"current":"");b.textContent=i+1;b.onclick=()=>{current=i;renderQuestion()};$("questionNumbers").append(b)});$("answerOptions").innerHTML="";q.a.forEach((a,j)=>{const b=document.createElement("button");b.className="answer"+(answers[current]===j?" selected":"");b.textContent=(j+1)+") "+a;b.onclick=()=>{tap();answers[current]=j;renderQuestion()};$("answerOptions").append(b)});$("nextQuestion").textContent=current===questions.length-1?"Natijani ko‘rish":"Keyingisi"}
-async function submitTest(force){if(!force&&answers.includes(-1)){const n=answers.indexOf(-1);current=n;renderQuestion();return toast((n+1)+"-savolga javob bering.")}clearInterval(examTimer);try{const d=await api("/test/result",{method:"POST",body:JSON.stringify({questionIds:questions.map(x=>x.id),answers})});$("quizScreen").classList.add("hidden");$("resultScreen").classList.remove("hidden");tap(d.passed?"ok":"err");$("resultMessage").textContent=d.passed?"🎉 Tabriklaymiz! Testdan o‘tdingiz.":"Yana bir bor urinib ko‘ring";$("resultScore").textContent=d.score+" / "+d.total;$("resultDots").innerHTML=(d.review||[]).map((x,i)=>'<span class="'+(x.isCorrect?"good":"bad")+'">'+(i+1)+'</span>').join("");if(mode==="exam"&&$("lastExamScore"))$("lastExamScore").textContent="Oxirgi natija: "+d.score+" / "+d.total}catch(e){toast(e.message)}}
-$("nextQuestion").onclick=()=>{if(current<questions.length-1){current++;renderQuestion()}else submitTest()};$("openTickets").onclick=()=>{$("testCategories").classList.add("hidden");$("ticketHome").classList.remove("hidden");window.scrollTo({top:0,behavior:"instant"})};$("backCategories").onclick=()=>{$("ticketHome").classList.add("hidden");$("testCategories").classList.remove("hidden");window.scrollTo({top:0,behavior:"instant"})};$("openExam").onclick=startExam;
-$("backTickets").onclick=$("closeQuiz").onclick=()=>{clearInterval(examTimer);$("quizScreen").classList.add("hidden");if(mode==="exam")$("testCategories").classList.remove("hidden");else $("ticketHome").classList.remove("hidden")};
-$("resultHome").onclick=()=>{$("resultScreen").classList.add("hidden");if(mode==="exam")$("testCategories").classList.remove("hidden");else $("ticketHome").classList.remove("hidden")};$("retryTest").onclick=()=>mode==="exam"?startExam():loadTicket(ticket);$("reviewAnswers").onclick=()=>toast("Yashil — to‘g‘ri, qizil — xato javoblar.");
+async function startExam(){try{const d=await api("/test?mode=exam");if(!d.questions.length)return toast("Admin hali savol yuklamagan.");mode="exam";questions=d.questions;answers=Array(questions.length).fill(-1);current=0;secondsLeft=1500;openQuiz("Imtihon");clearInterval(examTimer);examTimer=setInterval(()=>{secondsLeft--;if(secondsLeft<=0){clearInterval(examTimer);submitTest(true);return}updateCounter()},1000);renderQuestion()}catch(e){toast(e.message)}}
+function openQuiz(t){$("testCategories").classList.add("hidden");$("ticketHome").classList.add("hidden");$("resultScreen").classList.add("hidden");$("quizScreen").classList.remove("hidden");$("quizTitle").textContent=t;window.scrollTo({top:0,behavior:"instant"})}
+function updateCounter(){const c=$("quizCounter");c.textContent=mode==="exam"?"⏱ "+fmt(secondsLeft)+" · "+(current+1)+"/"+questions.length:"Savol "+(current+1)+" / "+questions.length;c.classList.toggle("warn",mode==="exam"&&secondsLeft<=300)}
+function renderQuestion(){
+ const q=questions[current];$("questionText").textContent=q.q;updateCounter();
+ $("progressBar").style.width=(answers.filter(x=>x>=0).length/questions.length*100)+"%";
+ const nums=$("questionNumbers");nums.innerHTML="";
+ questions.forEach((_,i)=>{const b=document.createElement("button");b.className="number "+(answers[i]>=0?"answered ":"")+(i===current?"current":"");b.textContent=i+1;b.onclick=()=>{current=i;renderQuestion()};nums.append(b)});
+ const el=nums.children[current];if(el)nums.scrollLeft=el.offsetLeft-nums.clientWidth/2+el.clientWidth/2;
+ const box=$("answerOptions");box.innerHTML="";
+ q.a.forEach((a,j)=>{const b=document.createElement("button");b.className="answer"+(answers[current]===j?" selected":"");b.textContent=(j+1)+") "+a;b.onclick=()=>{tap();answers[current]=j;renderQuestion()};box.append(b)});
+ $("prevQuestion").disabled=current===0;
+ $("nextQuestion").textContent=current===questions.length-1?"Natijani ko‘rish":"Keyingisi";
+}
+async function submitTest(force){
+ if(submitting)return;
+ const missing=answers.filter(x=>x<0).length;
+ if(!force&&missing)return confirmBox(missing+" ta savolga javob bermadingiz. Baribir yakunlaysizmi?",ok=>{if(ok)submitTest(true);else{current=answers.indexOf(-1);renderQuestion()}});
+ submitting=true;clearInterval(examTimer);
+ try{
+  const d=await api("/test/result",{method:"POST",body:JSON.stringify({questionIds:questions.map(x=>x.id),answers})});
+  const pct=d.total?Math.round(d.score/d.total*100):0;
+  if(mode==="ticket"){const p=prog.tickets[ticket];if(!p||d.score>p.best)prog.tickets[ticket]={best:d.score,total:d.total};else if(p.total!==d.total)prog.tickets[ticket]={best:d.score,total:d.total}}
+  else{const e=prog.exam;prog.exam={best:Math.max(e?.best||0,d.score),total:d.total}}
+  saveProg();renderTickets();updateExamInfo();
+  lastReview=d.review||[];resultQuestions=questions.slice();
+  $("quizScreen").classList.add("hidden");$("resultScreen").classList.remove("hidden");
+  $("reviewList").classList.add("hidden");$("reviewList").innerHTML="";$("reviewAnswers").textContent="Javoblarni ko‘rish";
+  tap(d.passed?"ok":"err");
+  $("resultMessage").textContent=d.passed?"🎉 Tabriklaymiz! Testdan o‘tdingiz.":"Yana bir bor urinib ko‘ring";
+  $("resultScore").textContent=d.score+" / "+d.total+" to‘g‘ri";
+  const ring=$("resultRing");ring.style.setProperty("--p",pct);ring.classList.toggle("bad",!d.passed);$("resultPercent").textContent=pct+"%";
+  $("resultDots").innerHTML=lastReview.map((x,i)=>'<span class="'+(x.isCorrect?"good":"bad")+'">'+(i+1)+'</span>').join("");
+  window.scrollTo({top:0,behavior:"instant"});
+ }catch(e){toast(e.message)}finally{submitting=false}
+}
+function renderReview(){
+ const box=$("reviewList");box.innerHTML="";
+ lastReview.forEach((r,i)=>{const q=resultQuestions[i];if(!q)return;
+  const card=document.createElement("div");card.className="review-item"+(r.isCorrect?"":" bad");
+  const h=document.createElement("div");h.className="review-q";h.textContent=(i+1)+". "+q.q;card.append(h);
+  q.a.forEach((a,j)=>{const o=document.createElement("div");o.className="review-opt"+(j===r.correct?" correct":j===r.selected?" wrong":"");o.textContent=(j+1)+") "+a+(j===r.correct?"  ✓":j===r.selected?"  ✗":"");card.append(o)});
+  if(r.selected<0){const n=document.createElement("small");n.textContent="Javob berilmagan";card.append(n)}
+  box.append(card)});
+}
+function leaveQuiz(){clearInterval(examTimer);$("quizScreen").classList.add("hidden");if(mode==="exam")$("testCategories").classList.remove("hidden");else $("ticketHome").classList.remove("hidden");window.scrollTo({top:0,behavior:"instant"})}
+function askLeave(){if(!answers.some(x=>x>=0))return leaveQuiz();confirmBox("Testni to‘xtatasizmi? Natija saqlanmaydi.",ok=>{if(ok)leaveQuiz()})}
+$("nextQuestion").onclick=()=>{if(current<questions.length-1){current++;renderQuestion()}else submitTest()};
+$("prevQuestion").onclick=()=>{if(current>0){current--;renderQuestion()}};
+$("openTickets").onclick=()=>{$("testCategories").classList.add("hidden");$("ticketHome").classList.remove("hidden");window.scrollTo({top:0,behavior:"instant"})};
+$("backCategories").onclick=()=>{$("ticketHome").classList.add("hidden");$("testCategories").classList.remove("hidden");window.scrollTo({top:0,behavior:"instant"})};
+$("openExam").onclick=startExam;
+$("continueTicket").onclick=()=>{for(let i=1;i<=ticketN;i++)if(!prog.tickets[i])return loadTicket(i)};
+$("backTickets").onclick=$("closeQuiz").onclick=askLeave;
+$("resultHome").onclick=()=>{$("resultScreen").classList.add("hidden");if(mode==="exam")$("testCategories").classList.remove("hidden");else $("ticketHome").classList.remove("hidden");window.scrollTo({top:0,behavior:"instant"})};
+$("retryTest").onclick=()=>mode==="exam"?startExam():loadTicket(ticket);
+$("reviewAnswers").onclick=()=>{const box=$("reviewList"),show=box.classList.contains("hidden");if(show)renderReview();box.classList.toggle("hidden");$("reviewAnswers").textContent=show?"Yashirish":"Javoblarni ko‘rish";if(show)box.scrollIntoView({behavior:"smooth",block:"start"})};
+updateExamInfo();
 load();
