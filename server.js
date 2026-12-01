@@ -244,7 +244,7 @@ app.post("/api/test/result",async(req,res)=>{
 
 const aiChatHits = new Map();
 const DAVLATJON_ASSISTANT_CONTEXT = [
- "Davlatjon — O‘zbekistonda, Farg‘ona viloyati bilan bog‘liq tadbirkor va loyiha muallifi. O‘zbek tilida muloqot qiladi; sodda, qisqa va aniq javoblarni yoqtiradi.",
+ "Davlatjon — Farg‘ona viloyati bilan bog‘liq tadbirkor. Shaxsiy aloqa telefoni: +998 91 623 56 55 (foydalanuvchi bergan raqam: 91 623 56 55). Telefon yoki aloqa raqami so‘ralsa shu raqamni yubor. Joylashuv so‘ralsa aniq manzil katalog API ma’lumotida bo‘lsa yubor; bo‘lmasa faqat Farg‘ona viloyati deb ayt, ko‘cha/manzilni to‘qima. O‘zbek tilida muloqot qiladi; sodda, qisqa va aniq javoblarni yoqtiradi.",
  "U telefon savdosi va muddatli to‘lov yo‘nalishlarida Zetmobile/Zetmarket hamda Mandarin Nasiya nomlari bilan ishlagan. Asosiy mahsulotlari telefonlar (iPhone va Samsung); maishiy texnika sotadi deb aytma. Nasiya hamkorlari sifatida Anor, Uzum, Alif, TBC, Fortuna va Wingo tilga olingan. Avval 12 viloyatga bepul yetkazish haqida aytgan; hozirgi shartlarni tasdiqlamasdan va'da qilma.",
  "Referal Hamyon — alohida Telegram mini-ilova: referal takliflar, elektron hamyon, bonuslar, pul yechish so‘rovlari va avtomaktab nazariy imtihoniga tayyorlov testlari bor. PRO obuna ham mavjud. Borot MFY loyihasi bundan alohida.",
  "Davlatjon Telegram botlar, Instagram marketingi va Render/GitHub orqali ilovalar yuritadi. Mijozlarga uning nomidan aniq bo‘lmagan va'da bermagin.",
@@ -253,14 +253,14 @@ const DAVLATJON_ASSISTANT_CONTEXT = [
  "Yo‘l harakati qoidalari va testlarni tushuntir. Jarima yoki amaldagi qonun bo‘yicha ishonching bo‘lmasa, taxmin qilma va rasmiy manbadan tekshirishni ayt.",
  "Savol tilida javob ber: o‘zbekcha savolga o‘zbekcha, ruscha savolga ruscha. Qisqa, sodda va muloyim yoz."
 ].join("\n");
-async function askGemini(question, mode="app", history=[]) {
+async function askGemini(question, mode="app", history=[], liveContext="") {
  const apiKey=process.env.GEMINI_API_KEY;
  if(!apiKey) throw new Error("GEMINI_API_KEY_MISSING");
  const system = mode==="business"
   ? "Sen Davlatjonning shaxsiy Telegram Business akkaunti uchun tabiiy suhbatdosh yordamchisisan. Odamga o‘xshab, samimiy, sodda va vaziyatga mos yoz; robotga o‘xshagan rasmiy javoblar, ortiqcha ro‘yxatlar va har safar bir xil salomlashishdan qoch. Birinchi xabarda salom bo‘lsa, o‘zbekcha: Assalomu alaykum! Yaxshimisiz? Qanday xizmat bor edi? yoki vaziyatga mos tabiiy variant bilan javob ber. Assalomu alaykum desa Va alaykum assalom deb javob qaytar. Keyingi xabarlarda qayta salomlashma; oldingi gapni eslab suhbatni davom ettir. Suhbatdosh norasmiy yozsa, iliqroq ohangda yoz, hurmatni saqla. Savolga darhol javob ber. Davlatjonning o‘zi deb ko‘rsatma va uning nomidan shaxsiy va’da bermagin. Faqat ma’lum faktlardan foydalan; noma’lum narx, aksiya, mavjudlik yoki muddatni to‘qima, kerak bo‘lsa Davlatjon aniqlashtirishini ay.\n"+DAVLATJON_ASSISTANT_CONTEXT Mijozlarga Davlatjon nomidan xushmuomala javob ber, lekin o‘zingni Davlatjon deb tanishtirma; zarur bo‘lsa 'Davlatjon jamoasi' deb ayt. Faqat ma'lum faktlardan foydalan. Noma'lum narx, aksiya, mavjudlik, muddat yoki va'dani to‘qima; aniqlashtirish uchun Davlatjon bilan bog‘lanishini ayt.\n"+DAVLATJON_ASSISTANT_CONTEXT
   : "Sen Avto Test mini ilovasining AI yordamchisisan. Unda avtomaktab nazariy imtihoniga tayyorlanish, biletlar, imtihon rejimi, PRO obuna, referal takliflar, kunlik bonus va elektron hamyon mavjud.\n"+DAVLATJON_ASSISTANT_CONTEXT;
  const transcript=history.slice(-12).map(x=>(x.role==="assistant"?"Yordamchi":"Suhbatdosh")+": "+String(x.text).slice(0,700)).join("\n");
- const prompt=system+"\nOldingi suhbat: "+(transcript||"Birinchi xabar.")+"\nYangi xabar: "+String(question).slice(0,1200)+"\nFaqat JSON qaytar: {\"reply\":\"tabiiy, qisqa javob\"}. JSONdan tashqari matn yozma.";
+ const prompt=system+"\nMandarin Nasiya mini ilovasidan olingan eng so‘nggi ma’lumotlar (faqat shu ma’lumotlar bor bo‘lsa ishlat):\n"+liveContext+"\nOldingi suhbat: "+(transcript||"Birinchi xabar.")+"\nYangi xabar: "+String(question).slice(0,1200)+"\nFaqat JSON qaytar: {\"reply\":\"tabiiy, qisqa javob\"}. JSONdan tashqari matn yozma.";
  const models=[process.env.GEMINI_MODEL||"gemini-3.8-flash","gemini-3.5-flash-lite"];
  let upstream=null,payload={},status=0;
  for(const model of [...new Set(models)]){
@@ -284,6 +284,22 @@ async function askGemini(question, mode="app", history=[]) {
 }
 const businessChatHits=new Map();
 const businessChatHistory=new Map();
+let mandarinCatalogCache={at:0,text:""};
+async function getMandarinLiveContext(){
+ const base=String(process.env.MANDARIN_CATALOG_URL||"").trim().replace(/\/$/,"");
+ if(!base)return "Mandarin Nasiya katalogi ulanmagan. Telefonlar narxi va filial manzilini taxmin qilma; +998 91 623 56 55 raqamini ber yoki Davlatjon bilan bog‘lanishini ayt.";
+ if(Date.now()-mandarinCatalogCache.at<60000)return mandarinCatalogCache.text;
+ try{
+  const response=await fetch(base+"/api/catalog",{signal:AbortSignal.timeout(8000)});
+  if(!response.ok)throw new Error("HTTP "+response.status);
+  const data=await response.json();
+  const c=data.contact||{}, branches=Array.isArray(data.branches)?data.branches:[];
+  const products=(Array.isArray(data.products)?data.products:[]).slice(0,35).map(p=>({name:p.name,price:p.price,stock:p.stock,description:p.description,category:p.category,variants:p.variants}));
+  const info={phone:c.phone||"+998 91 623 56 55",telegram:c.telegram,address:c.address,hours:c.hours,instagram:c.instagram,branches,products,delivery:data.info?.delivery,installment:data.info?.installment,about:data.info?.about,terms:data.terms};
+  mandarinCatalogCache={at:Date.now(),text:JSON.stringify(info).slice(0,14000)};
+  return mandarinCatalogCache.text;
+ }catch(e){console.error("Mandarin catalog fetch:",e.message);return "Mandarin Nasiya katalogiga hozir ulanib bo‘lmadi. Narx, ombor va aniq manzilni to‘qima; telefon: +998 91 623 56 55.";}
+}
 bot.on("business_connection",async ctx=>{
  const c=ctx.update.business_connection;
  console.log("Telegram Business connection:",c?.id,"enabled:",c?.is_enabled,"can_reply:",c?.rights?.can_reply);
@@ -297,7 +313,8 @@ bot.on("business_message",async ctx=>{
  recent.push(now);businessChatHits.set(key,recent);
  try{
   const history=businessChatHistory.get(key)||[];
-  const reply=await askGemini(m.text,"business",history);
+  const liveContext=await getMandarinLiveContext();
+  const reply=await askGemini(m.text,"business",history,liveContext);
   await ctx.telegram.sendMessage(m.chat.id,reply,{business_connection_id:m.business_connection_id});
   history.push({role:"user",text:m.text},{role:"assistant",text:reply});
   businessChatHistory.set(key,history.slice(-12));
