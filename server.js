@@ -75,8 +75,7 @@ bot.action(/^story_(ok|no)_(\d+)$/,async ctx=>{
  }catch(e){if(!done)await c.query("ROLLBACK").catch(()=>{});console.error("Story bonus review error",e);await ctx.answerCbQuery("Xatolik yuz berdi.");}
  finally{c.release();}
 });
-// Majburiy obuna: Mini App API'laridan foydalanishdan oldin barcha kanallar tekshiriladi.
-app.use("/api",async(req,res,next)=>{try{if(Number(req.tgUser?.id)===ADMIN_ID)return next();const admins=await pool.query("SELECT 1 FROM admin_users WHERE user_id=$1",[Number(req.tgUser?.id)]);if(admins.rowCount)return next();const q=await pool.query("SELECT channel FROM required_channels ORDER BY added_at");const missing=[];for(const row of q.rows){try{const m=await bot.telegram.getChatMember(row.channel,Number(req.tgUser.id));if(!["creator","administrator","member"].includes(m.status)&&!(m.status==="restricted"&&m.is_member))missing.push(row.channel);}catch{missing.push(row.channel);}}if(missing.length)return res.status(403).json({error:"Ilovani ochish uchun barcha kanallarga obuna bo‘ling.",requiredChannels:missing});next();}catch(e){console.error("Required channel check error",e);res.status(503).json({error:"Obunani tekshirish vaqtincha ishlamayapti."});}});
+
 const webhookSecret = crypto.createHash("sha256").update(process.env.BOT_TOKEN).digest("hex");
 const webhookPath = `/telegram/${webhookSecret}`;
 let dbReady = false;
@@ -91,6 +90,8 @@ const maskedWallet=id=>"8600 **** **** "+String(id).slice(-4).padStart(4,"0");
 async function auth(req,res,next){try{const raw=req.headers["x-telegram-init-data"];if(!raw)return res.status(401).json({error:"Telegram orqali oching."});const user=require("./telegram-auth").validate(raw,process.env.BOT_TOKEN);if(!user)return res.status(401).json({error:"Telegram sessiyasi yaroqsiz."});req.tgUser=user;await upsertUser({from:user});next();}catch(e){console.error("API auth error",e);return res.status(401).json({error:"Avtorizatsiya xatosi."});}}
 app.get("/referral-poster.jpg",async(req,res)=>{try{const sharp=(await import("sharp")).default;const fs=require("fs");const svg=fs.readFileSync(require("path").join(__dirname,"public","referral-poster.svg"));const photo=await sharp(svg).jpeg({quality:90}).toBuffer();res.set("Content-Type","image/jpeg");res.set("Cache-Control","public, max-age=3600");res.send(photo);}catch(e){console.error("Public referral image error",e);res.sendStatus(500);}});
 app.use("/api",auth);
+// Majburiy obuna: Mini App API'laridan foydalanishdan oldin barcha kanallar tekshiriladi.
+app.use("/api",async(req,res,next)=>{try{if(Number(req.tgUser?.id)===ADMIN_ID)return next();const admins=await pool.query("SELECT 1 FROM admin_users WHERE user_id=$1",[Number(req.tgUser?.id)]);if(admins.rowCount)return next();const q=await pool.query("SELECT channel FROM required_channels ORDER BY added_at");const missing=[];for(const row of q.rows){try{const m=await bot.telegram.getChatMember(row.channel,Number(req.tgUser.id));if(!["creator","administrator","member"].includes(m.status)&&!(m.status==="restricted"&&m.is_member))missing.push(row.channel);}catch{missing.push(row.channel);}}if(missing.length)return res.status(403).json({error:"Ilovani ochish uchun barcha kanallarga obuna bo‘ling.",requiredChannels:missing});next();}catch(e){console.error("Required channel check error",e);res.status(503).json({error:"Obunani tekshirish vaqtincha ishlamayapti."});}});
 app.use("/api",rateLimit(120,60000));
 app.use("/api/withdraw",rateLimit(5,600000));
 app.use("/api/referral/prepare-share",rateLimit(10,60000));
