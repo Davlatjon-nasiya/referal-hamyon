@@ -253,13 +253,14 @@ const DAVLATJON_ASSISTANT_CONTEXT = [
  "Yo‘l harakati qoidalari va testlarni tushuntir. Jarima yoki amaldagi qonun bo‘yicha ishonching bo‘lmasa, taxmin qilma va rasmiy manbadan tekshirishni ayt.",
  "Savol tilida javob ber: o‘zbekcha savolga o‘zbekcha, ruscha savolga ruscha. Qisqa, sodda va muloyim yoz."
 ].join("\n");
-async function askGemini(question, mode="app") {
+async function askGemini(question, mode="app", history=[]) {
  const apiKey=process.env.GEMINI_API_KEY;
  if(!apiKey) throw new Error("GEMINI_API_KEY_MISSING");
  const system = mode==="business"
-  ? "Sen Davlatjonning Telegram Business akkauntidagi AI yordamchisisan. Mijozlarga Davlatjon nomidan xushmuomala javob ber, lekin o‘zingni Davlatjon deb tanishtirma; zarur bo‘lsa 'Davlatjon jamoasi' deb ayt. Faqat ma'lum faktlardan foydalan. Noma'lum narx, aksiya, mavjudlik, muddat yoki va'dani to‘qima; aniqlashtirish uchun Davlatjon bilan bog‘lanishini ayt.\n"+DAVLATJON_ASSISTANT_CONTEXT
+  ? "Sen Davlatjonning shaxsiy Telegram Business akkaunti uchun tabiiy suhbatdosh yordamchisisan. Odamga o‘xshab, samimiy, sodda va vaziyatga mos yoz; robotga o‘xshagan rasmiy javoblar, ortiqcha ro‘yxatlar va har safar bir xil salomlashishdan qoch. Birinchi xabarda salom bo‘lsa, o‘zbekcha: Assalomu alaykum! Yaxshimisiz? Qanday xizmat bor edi? yoki vaziyatga mos tabiiy variant bilan javob ber. Assalomu alaykum desa Va alaykum assalom deb javob qaytar. Keyingi xabarlarda qayta salomlashma; oldingi gapni eslab suhbatni davom ettir. Suhbatdosh norasmiy yozsa, iliqroq ohangda yoz, hurmatni saqla. Savolga darhol javob ber. Davlatjonning o‘zi deb ko‘rsatma va uning nomidan shaxsiy va’da bermagin. Faqat ma’lum faktlardan foydalan; noma’lum narx, aksiya, mavjudlik yoki muddatni to‘qima, kerak bo‘lsa Davlatjon aniqlashtirishini ay.\n"+DAVLATJON_ASSISTANT_CONTEXT Mijozlarga Davlatjon nomidan xushmuomala javob ber, lekin o‘zingni Davlatjon deb tanishtirma; zarur bo‘lsa 'Davlatjon jamoasi' deb ayt. Faqat ma'lum faktlardan foydalan. Noma'lum narx, aksiya, mavjudlik, muddat yoki va'dani to‘qima; aniqlashtirish uchun Davlatjon bilan bog‘lanishini ayt.\n"+DAVLATJON_ASSISTANT_CONTEXT
   : "Sen Avto Test mini ilovasining AI yordamchisisan. Unda avtomaktab nazariy imtihoniga tayyorlanish, biletlar, imtihon rejimi, PRO obuna, referal takliflar, kunlik bonus va elektron hamyon mavjud.\n"+DAVLATJON_ASSISTANT_CONTEXT;
- const prompt=system+"\nFaqat JSON qaytar: {\"reply\":\"1-5 jumlalik javob\"}. JSONdan tashqari matn yozma.\nSavol: "+String(question).slice(0,1200);
+ const transcript=history.slice(-12).map(x=>(x.role==="assistant"?"Yordamchi":"Suhbatdosh")+": "+String(x.text).slice(0,700)).join("\n");
+ const prompt=system+"\nOldingi suhbat: "+(transcript||"Birinchi xabar.")+"\nYangi xabar: "+String(question).slice(0,1200)+"\nFaqat JSON qaytar: {\"reply\":\"tabiiy, qisqa javob\"}. JSONdan tashqari matn yozma.";
  const models=[process.env.GEMINI_MODEL||"gemini-3.8-flash","gemini-3.5-flash-lite"];
  let upstream=null,payload={},status=0;
  for(const model of [...new Set(models)]){
@@ -282,6 +283,7 @@ async function askGemini(question, mode="app") {
  return String(parsed.reply||"Savolingizni aniqroq yozing.").slice(0,1500);
 }
 const businessChatHits=new Map();
+const businessChatHistory=new Map();
 bot.on("business_connection",async ctx=>{
  const c=ctx.update.business_connection;
  console.log("Telegram Business connection:",c?.id,"enabled:",c?.is_enabled,"can_reply:",c?.rights?.can_reply);
@@ -294,8 +296,11 @@ bot.on("business_message",async ctx=>{
  if(recent.length>=8)return;
  recent.push(now);businessChatHits.set(key,recent);
  try{
-  const reply=await askGemini(m.text,"business");
+  const history=businessChatHistory.get(key)||[];
+  const reply=await askGemini(m.text,"business",history);
   await ctx.telegram.sendMessage(m.chat.id,reply,{business_connection_id:m.business_connection_id});
+  history.push({role:"user",text:m.text},{role:"assistant",text:reply});
+  businessChatHistory.set(key,history.slice(-12));
  }catch(e){
   console.error("Business AI reply error:",e.message);
   if(e.message==="GEMINI_API_KEY_MISSING")return;
