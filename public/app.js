@@ -68,7 +68,7 @@ async function submitTest(force){
  if(!force&&missing)return confirmBox(missing+" ta savolga javob bermadingiz. Baribir yakunlaysizmi?",ok=>{if(ok)submitTest(true);else{current=answers.indexOf(-1);renderQuestion()}});
  submitting=true;clearInterval(examTimer);
  try{
-  const d=await api("/test/result",{method:"POST",body:JSON.stringify({questionIds:questions.map(x=>x.id),answers,pro:proMode})});
+  const d=await api("/test/result",{method:"POST",body:JSON.stringify({questionIds:questions.map(x=>x.id),answers,pro:proMode,difficulty:proMode?"hard":mode==="exam"?"medium":"easy"})});
   const pct=d.total?Math.round(d.score/d.total*100):0;
   if(mode==="ticket"){const p=prog.tickets[ticket];if(!p||d.score>p.best)prog.tickets[ticket]={best:d.score,total:d.total};else if(p.total!==d.total)prog.tickets[ticket]={best:d.score,total:d.total}}
   else{const e=prog.exam;prog.exam={best:Math.max(e?.best||0,d.score),total:d.total}}
@@ -79,6 +79,7 @@ async function submitTest(force){
   tap(d.passed?"ok":"err");
   $("resultMessage").textContent=d.passed?"🎉 Tabriklaymiz! Testdan o‘tdingiz.":"Yana bir bor urinib ko‘ring";
   $("resultScore").textContent=d.score+" / "+d.total+" to‘g‘ri";
+  const rewardBox=$("resultReward");if(rewardBox){rewardBox.textContent=d.reward>0?"💰 Hamyonga +"+Number(d.reward).toLocaleString("uz-UZ")+" so‘m tushdi":(d.passed?"Bu test uchun mukofot avval olingan.":"80% va undan yuqori natija uchun mukofot beriladi.");rewardBox.classList.remove("hidden");}
   const ring=$("resultRing");ring.style.setProperty("--p",pct);ring.classList.toggle("bad",!d.passed);$("resultPercent").textContent=pct+"%";
   $("resultDots").innerHTML=lastReview.map((x,i)=>'<span class="'+(x.isCorrect?"good":"bad")+'">'+(i+1)+'</span>').join("");
   window.scrollTo({top:0,behavior:"instant"});
