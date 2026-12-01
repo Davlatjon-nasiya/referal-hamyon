@@ -19,4 +19,27 @@ async function loadAdmins(){
 }
 $("addAdmin")?.addEventListener("click",async()=>{const userId=$("newAdminId").value.trim();try{const r=await api("/admin/admins",{method:"POST",body:JSON.stringify({userId})});toast(r.message);$("newAdminId").value="";await loadAdmins()}catch(e){toast(e.message)}});
 
+let reviewRecorder=null,reviewChunks=[];
+$("recordReviewVoice")?.addEventListener("click",async()=>{
+ const btn=$("recordReviewVoice");
+ if(reviewRecorder?.state==="recording"){reviewRecorder.stop();btn.textContent="🎙️ Diktofonni ochish";return}
+ if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){toast("Bu qurilmada ovoz yozish qo‘llab-quvvatlanmaydi. Audio fayl tanlang.");return}
+ try{
+  const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+  const types=["audio/mp4","audio/webm;codecs=opus","audio/webm"];
+  const mimeType=types.find(t=>MediaRecorder.isTypeSupported(t));
+  reviewRecorder=new MediaRecorder(stream,mimeType?{mimeType}:{});
+  reviewChunks=[];
+  reviewRecorder.ondataavailable=e=>{if(e.data.size)reviewChunks.push(e.data)};
+  reviewRecorder.onstop=()=>{
+   const type=reviewRecorder.mimeType||"audio/webm";
+   const ext=type.includes("mp4")?"m4a":"webm";
+   const file=new File([new Blob(reviewChunks,{type})],"review."+ext,{type});
+   const dt=new DataTransfer();dt.items.add(file);$("reviewVoice").files=dt.files;
+   $("recordStatus").textContent="✅ Ovoz yozildi. Endi “Ovozli otzivni barcha mijozlarga yuborish” tugmasini bosing.";
+   stream.getTracks().forEach(t=>t.stop());
+  };
+  reviewRecorder.start();btn.textContent="⏹️ Yozishni to‘xtatish";$("recordStatus").textContent="🔴 Ovoz yozilmoqda...";
+ }catch(e){toast("Mikrofonga ruxsat bering: "+e.message)}
+});
 $("sendReviewVoice")?.addEventListener("click",async()=>{const file=$("reviewVoice")?.files?.[0];if(!file)return toast("Avval ovozli xabarni yozing yoki tanlang.");if(!confirm("“🎤 Mijozdan otziv keldi” yozuvi bilan ovozni barcha mijozlarga yuborasizmi?"))return;const fd=new FormData();fd.append("voice",file,file.name||"review.ogg");const btn=$("sendReviewVoice");btn.disabled=true;btn.textContent="Yuborilmoqda...";$("voiceStatus").textContent="Ovozli xabar mijozlarga yuborilmoqda...";try{const r=await fetch("/api/admin/broadcast-review-voice",{method:"POST",headers:{"X-Telegram-Init-Data":tg?.initData||""},body:fd});const d=await r.json();if(!r.ok)throw Error(d.error||"Yuborishda xatolik");$("voiceStatus").textContent="✅ "+d.message; $("reviewVoice").value="";toast(d.message)}catch(e){$("voiceStatus").textContent="❌ "+e.message;toast(e.message)}finally{btn.disabled=false;btn.textContent="🎤 Ovozli otzivni barcha mijozlarga yuborish"}});
