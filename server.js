@@ -19,6 +19,7 @@ async function initDb(){
  CREATE TABLE IF NOT EXISTS withdrawals(id BIGSERIAL PRIMARY KEY,user_id BIGINT NOT NULL,amount BIGINT NOT NULL,payout_method TEXT NOT NULL,payout_detail TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',created_at TIMESTAMPTZ DEFAULT NOW());
  CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS test_results(id BIGSERIAL PRIMARY KEY,user_id BIGINT NOT NULL,score INTEGER NOT NULL,total INTEGER NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW());
+ CREATE TABLE IF NOT EXISTS test_reward_claims(id BIGSERIAL PRIMARY KEY,user_id BIGINT NOT NULL,test_key TEXT NOT NULL,difficulty TEXT NOT NULL,reward BIGINT NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW(),UNIQUE(user_id,test_key));
  CREATE TABLE IF NOT EXISTS test_questions(id BIGSERIAL PRIMARY KEY,question TEXT NOT NULL,options JSONB NOT NULL,correct_index INTEGER NOT NULL,source_file TEXT,created_at TIMESTAMPTZ DEFAULT NOW());
  CREATE TABLE IF NOT EXISTS pro_subscriptions(user_id BIGINT PRIMARY KEY,expires_at TIMESTAMPTZ NOT NULL,updated_at TIMESTAMPTZ DEFAULT NOW());
  CREATE TABLE IF NOT EXISTS pro_payments(id BIGSERIAL PRIMARY KEY,user_id BIGINT NOT NULL,charge_id TEXT UNIQUE NOT NULL,stars INTEGER NOT NULL,payload TEXT NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW());
@@ -159,14 +160,33 @@ app.get("/api/test",async(req,res)=>{if(req.query.pro==="1"){const p=await hasAc
  const r=await pool.query("SELECT id,question,options FROM test_questions ORDER BY id LIMIT $1 OFFSET $2",[limit,offset]);
  res.json({questions:r.rows.map(x=>({id:x.id,q:x.question,a:x.options})),batch,total:total.rows[0].n,hasNext:offset+limit<total.rows[0].n});
 });
-app.post("/api/test/result",async(req,res)=>{if(req.body.pro===true){const p=await hasActivePro(req.tgUser.id);if(!p.active)return res.status(403).json({error:"PRO obunangiz faol emas."});}
+app.post("/api/test/result",async(req,res)=>{
+ if(req.body.pro===true){const p=await hasActivePro(req.tgUser.id);if(!p.active)return res.status(403).json({error:"PRO obunangiz faol emas."});}
  const ids=req.body.questionIds,answers=req.body.answers;
  if(!Array.isArray(ids)||!Array.isArray(answers)||!ids.length||ids.length!==answers.length||ids.length>20)return res.status(400).json({error:"Test javoblari noto‘g‘ri."});
- let map=new Map();if(ids.every(id=>Number(id)<0)){const keys=[1,2,1,0,1];ids.forEach((id,i)=>map.set(String(id),keys[Math.abs(Number(id))-1]));}else{const r=await pool.query("SELECT id,correct_index FROM test_questions WHERE id=ANY($1::bigint[])",[ids]);if(r.rowCount!==ids.length)return res.status(400).json({error:"Savollar topilmadi."});map=new Map(r.rows.map(x=>[String(x.id),x.correct_index]));}
+ let map=new Map();
+ if(ids.every(id=>Number(id)<0)){const keys=[1,2,1,0,1];ids.forEach((id,i)=>map.set(String(id),keys[Math.abs(Number(id))-1]));}
+ else{const r=await pool.query("SELECT id,correct_index FROM test_questions WHERE id=ANY($1::bigint[])",[ids]);if(r.rowCount!==ids.length)return res.status(400).json({error:"Savollar topilmadi."});map=new Map(r.rows.map(x=>[String(x.id),x.correct_index]));}
  const score=ids.reduce((n,id,i)=>n+(Number(answers[i])===map.get(String(id))?1:0),0);
- await pool.query("INSERT INTO test_results(user_id,score,total) VALUES($1,$2,$3)",[Number(req.tgUser.id),score,ids.length]);
+ const passed=score>=Math.ceil(ids.length*.8);
  const review=ids.map((id,i)=>({id:Number(id),selected:Number(answers[i]),correct:map.get(String(id)),isCorrect:Number(answers[i])===map.get(String(id))}));
- res.json({score,total:ids.length,passed:score>=Math.ceil(ids.length*.8),review});
+ let reward=0,claimed=false,difficulty=req.body.difficulty==="hard"?"hard":req.body.difficulty==="medium"?"medium":"easy";
+ const userId=Number(req.tgUser.id),testKey=crypto.createHash("sha256").update(ids.map(String).sort().join(",")+"|"+difficulty).digest("hex");
+ const c=await pool.connect();
+ try{
+  await c.query("BEGIN");
+  await c.query("INSERT INTO test_results(user_id,score,total) VALUES($1,$2,$3)",[userId,score,ids.length]);
+  if(passed){
+   reward=difficulty==="hard"?30000:difficulty==="medium"?20000:10000;
+   const claim=await c.query("INSERT INTO test_reward_claims(user_id,test_key,difficulty,reward) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,test_key) DO NOTHING RETURNING id",[userId,testKey,difficulty,reward]);
+   claimed=claim.rowCount===1;
+   if(claimed)await c.query("UPDATE users SET balance=balance+$1 WHERE id=$2",[reward,userId]);
+   else reward=0;
+  }
+  await c.query("COMMIT");
+ }catch(e){await c.query("ROLLBACK");console.error("Test result save error",e);return res.status(500).json({error:"Natijani saqlashda xatolik."});}
+ finally{c.release();}
+ res.json({score,total:ids.length,passed,review,reward,claimed,difficulty});
 });
 async function main(){
  const server=app.listen(process.env.PORT||10000,()=>console.log("HTTP server listening"));
