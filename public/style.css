@@ -23,8 +23,8 @@ h1{font-size:24px;margin:4px 0}
 .news{padding:12px 0;border-bottom:1px solid var(--line)}.news:last-child{border:0}.news p{margin-bottom:0}
 .copy-btn{margin:0 0 12px}
 .empty{grid-column:1/-1;text-align:center;color:var(--muted);padding:24px 8px}
-button{border:0;border-radius:13px;padding:14px;width:100%;font:inherit;font-weight:700;font-size:14px;margin-top:10px;cursor:pointer;transition:transform .12s,filter .12s,background .12s}
-button:active{transform:scale(.97)}
+html{scroll-behavior:smooth;overscroll-behavior-y:contain}body{overscroll-behavior-y:contain;-webkit-overflow-scrolling:touch}.wrap{touch-action:pan-y}.page{animation:pageEnter .18s ease-out}@keyframes pageEnter{from{opacity:.82;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}button{border:0;border-radius:13px;padding:14px;width:100%;font:inherit;font-weight:700;font-size:14px;margin-top:10px;cursor:pointer;transition:transform .16s cubic-bezier(.2,.8,.2,1),filter .16s,background .16s,box-shadow .16s;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+button:active{transform:scale(.975);filter:brightness(1.08)}
 button:disabled{opacity:.55;cursor:not-allowed}
 :focus-visible{outline:2px solid #a99cff;outline-offset:2px}
 .primary{background:linear-gradient(135deg,#8a76ff,#6a55f0);color:#fff;box-shadow:0 6px 16px #6a55f044}
