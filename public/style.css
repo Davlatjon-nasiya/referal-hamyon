@@ -156,3 +156,15 @@ input:focus,select:focus{border-color:var(--accent);outline:none}
 @keyframes aiSpin{to{transform:rotate(360deg)}}
 .ai-chat-title p{line-height:1.5}
 @media(max-width:560px){.ai-chat-messages{height:34vh;min-height:190px}.ai-bubble{font-size:15px;line-height:1.6;max-width:96%}.ai-chat-form button{min-width:88px;padding:0 10px}}
+
+/* AI assistant as the full help page */
+#page-support{padding-bottom:18px}
+#page-support .ai-chat-panel{margin-top:0;padding:18px;min-height:calc(100dvh - 190px);display:flex;flex-direction:column}
+#page-support .ai-chat-title{margin-bottom:10px}
+#page-support .ai-chat-messages{height:42dvh;min-height:260px;max-height:520px;flex:1}
+#page-support .ai-chat-form{display:flex;flex-direction:column;gap:10px;margin:12px 0 0}
+#page-support .ai-chat-form textarea{display:block;width:100%;min-height:116px;max-height:220px;resize:vertical;box-sizing:border-box;border:2px solid var(--line2);border-radius:16px;padding:15px 16px;background:var(--card2);color:var(--text);font:16px/1.55 system-ui,-apple-system,sans-serif;outline:none;white-space:pre-wrap}
+#page-support .ai-chat-form textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px #7c68ff2b}
+#page-support .ai-chat-form textarea::placeholder{color:#aab7d1;opacity:1}
+#page-support .ai-chat-form button{width:100%;min-height:54px;border-radius:14px;font-size:17px;font-weight:750}
+@media(max-width:560px){#page-support .ai-chat-panel{min-height:calc(100dvh - 178px);padding:15px}#page-support .ai-chat-messages{height:38dvh;min-height:230px}#page-support .ai-chat-form textarea{min-height:125px;font-size:17px}}
