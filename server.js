@@ -171,7 +171,7 @@ app.post("/api/test/result",async(req,res)=>{
  const passed=score>=Math.ceil(ids.length*.8);
  const review=ids.map((id,i)=>({id:Number(id),selected:Number(answers[i]),correct:map.get(String(id)),isCorrect:Number(answers[i])===map.get(String(id))}));
  let reward=0,claimed=false,difficulty=req.body.difficulty==="hard"?"hard":req.body.difficulty==="medium"?"medium":"easy";
- const userId=Number(req.tgUser.id),testKey=crypto.createHash("sha256").update(ids.map(String).sort().join(",")+"|"+difficulty).digest("hex");
+ const userId=Number(req.tgUser.id),testKey=crypto.createHash("sha256").update(ids.map(String).sort().join(",")).digest("hex");
  const c=await pool.connect();
  try{
   await c.query("BEGIN");
