@@ -241,6 +241,49 @@ app.post("/api/test/result",async(req,res)=>{
  finally{c.release();}
  res.json({score,total:ids.length,passed,review,reward,claimed,difficulty});
 });
+
+const aiChatHits = new Map();
+app.post("/api/ai-chat", async (req,res) => {
+ try {
+  if(!req.tgUser) return res.status(401).json({error:"Telegram ichidan ilovani oching."});
+  const apiKey=process.env.GEMINI_API_KEY;
+  if(!apiKey) return res.status(503).json({error:"AI yordamchi ulanmagan. Administrator bilan bog‘laning."});
+  const uid=String(req.tgUser.id), question=String(req.body?.message||"").trim().slice(0,1000);
+  if(question.length<2) return res.status(400).json({error:"Savolingizni yozing."});
+  const now=Date.now(), hits=(aiChatHits.get(uid)||[]).filter(t=>now-t<60000);
+  if(hits.length>=10) return res.status(429).json({error:"Biroz kuting, keyin yana yozing."});
+  hits.push(now); aiChatHits.set(uid,hits);
+  const prompt=[
+   "Sen Avto Test mini ilovasining AI yordamchisisan. Foydalanuvchiga savol tilida javob ber: o‘zbekcha savolga o‘zbekcha, ruscha savolga ruscha. Qisqa, sodda va muloyim yoz.",
+   "Ilova haqida: avtomaktab nazariy imtihoniga tayyorlanish, 100 ta bilet, imtihon rejimi, PRO obuna, referal takliflar, kunlik bonus va elektron hamyon mavjud.",
+   "Yo‘l harakati qoidalari va test savollarini tushuntir. Qonuniy me'yorlar yoki jarimalar bo‘yicha aniq ishonching bo‘lmasa, taxmin qilma va rasmiy manbadan tekshirishni tavsiya qil.",
+   "Foydalanuvchining balansini, pul yechish holatini, to‘lovini yoki akkaunt ma’lumotlarini ko‘ra olmaysan. Bunday savollarda ilovadagi Texnik yordam bo‘limiga yo‘naltir. Hech qachon karta raqami, CVV, SMS-kod, parol yoki pasport ma’lumotini so‘rama.",
+   "Faqat JSON qaytar: {\"reply\":\"1-5 jumlalik javob\"}. JSONdan tashqari matn yozma.",
+   "Savol: "+question
+  ].join("\n");
+  const models=[process.env.GEMINI_MODEL||"gemini-3.8-flash","gemini-3.5-flash-lite"];
+  let upstream=null,payload={},status=0;
+  for(const model of [...new Set(models)]){
+   for(let attempt=0;attempt<2;attempt++){
+    upstream=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{
+     method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":apiKey},
+     body:JSON.stringify({contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{temperature:0.25,responseMimeType:"application/json"}}),
+     signal:AbortSignal.timeout(30000)
+    });
+    payload=await upstream.json().catch(()=>({}));status=upstream.status;
+    if(upstream.ok)break;
+    if(status!==503&&status!==429)break;
+    if(attempt===0)await new Promise(r=>setTimeout(r,1000));
+   }
+   if(upstream?.ok||(status!==503&&status!==429))break;
+  }
+  if(!upstream?.ok){console.error("AI chat Gemini:",status,JSON.stringify(payload).slice(0,400));return res.status(502).json({error:"AI hozir javob bera olmayapti. Keyinroq urinib ko‘ring."});}
+  const raw=(payload.candidates||[]).flatMap(x=>x.content?.parts||[]).map(x=>x.text||"").join("").trim();
+  let answer;try{answer=JSON.parse(raw.replace(/^```json\s*/i,"").replace(/```$/,""));}catch(_){return res.status(502).json({error:"AI javobini o‘qib bo‘lmadi. Qayta urinib ko‘ring."});}
+  res.json({reply:String(answer.reply||"Savolingizni aniqroq yozing.").slice(0,1500)});
+ }catch(e){console.error("AI chat:",e.message);res.status(502).json({error:"Ulanishda xatolik. Birozdan keyin urinib ko‘ring."});}
+});
+
 async function main(){
  const server=app.listen(process.env.PORT||10000,()=>console.log("HTTP server listening"));
  const stop=()=>{server.close();pool.end();};
