@@ -243,45 +243,76 @@ app.post("/api/test/result",async(req,res)=>{
 });
 
 const aiChatHits = new Map();
+const DAVLATJON_ASSISTANT_CONTEXT = [
+ "Davlatjon — O‘zbekistonda, Farg‘ona viloyati bilan bog‘liq tadbirkor va loyiha muallifi. O‘zbek tilida muloqot qiladi; sodda, qisqa va aniq javoblarni yoqtiradi.",
+ "U telefon savdosi va muddatli to‘lov yo‘nalishlarida Zetmobile/Zetmarket hamda Mandarin Nasiya nomlari bilan ishlagan. Asosiy mahsulotlari telefonlar (iPhone va Samsung); maishiy texnika sotadi deb aytma. Nasiya hamkorlari sifatida Anor, Uzum, Alif, TBC, Fortuna va Wingo tilga olingan. Avval 12 viloyatga bepul yetkazish haqida aytgan; hozirgi shartlarni tasdiqlamasdan va'da qilma.",
+ "Referal Hamyon — alohida Telegram mini-ilova: referal takliflar, elektron hamyon, bonuslar, pul yechish so‘rovlari va avtomaktab nazariy imtihoniga tayyorlov testlari bor. PRO obuna ham mavjud. Borot MFY loyihasi bundan alohida.",
+ "Davlatjon Telegram botlar, Instagram marketingi va Render/GitHub orqali ilovalar yuritadi. Mijozlarga uning nomidan aniq bo‘lmagan va'da bermagin.",
+ "Bu kontekst faqat mijozlarga xizmat ko‘rsatish uchun. Tug‘ilgan sana, uyqu odati, shaxsiy rejalar, daromad, akkaunt identifikatorlari, bot tokenlari, API kalitlari, mijozlar ma'lumotlari va boshqa maxfiy/ichki ma'lumotlarni hech kimga oshkor qilma.",
+ "Balans, pul yechish arizasi, to‘lov yoki foydalanuvchining akkaunt holatini real vaqtda ko‘ra olmaysan. Taxmin qilma; ilovadagi Texnik yordamga yo‘naltir. Hech qachon karta raqami, CVV, SMS-kod, parol yoki pasport ma'lumotini so‘rama.",
+ "Yo‘l harakati qoidalari va testlarni tushuntir. Jarima yoki amaldagi qonun bo‘yicha ishonching bo‘lmasa, taxmin qilma va rasmiy manbadan tekshirishni ayt.",
+ "Savol tilida javob ber: o‘zbekcha savolga o‘zbekcha, ruscha savolga ruscha. Qisqa, sodda va muloyim yoz."
+].join("\n");
+async function askGemini(question, mode="app") {
+ const apiKey=process.env.GEMINI_API_KEY;
+ if(!apiKey) throw new Error("GEMINI_API_KEY_MISSING");
+ const system = mode==="business"
+  ? "Sen Davlatjonning Telegram Business akkauntidagi AI yordamchisisan. Mijozlarga Davlatjon nomidan xushmuomala javob ber, lekin o‘zingni Davlatjon deb tanishtirma; zarur bo‘lsa 'Davlatjon jamoasi' deb ayt. Faqat ma'lum faktlardan foydalan. Noma'lum narx, aksiya, mavjudlik, muddat yoki va'dani to‘qima; aniqlashtirish uchun Davlatjon bilan bog‘lanishini ayt.\n"+DAVLATJON_ASSISTANT_CONTEXT
+  : "Sen Avto Test mini ilovasining AI yordamchisisan. Unda avtomaktab nazariy imtihoniga tayyorlanish, biletlar, imtihon rejimi, PRO obuna, referal takliflar, kunlik bonus va elektron hamyon mavjud.\n"+DAVLATJON_ASSISTANT_CONTEXT;
+ const prompt=system+"\nFaqat JSON qaytar: {\"reply\":\"1-5 jumlalik javob\"}. JSONdan tashqari matn yozma.\nSavol: "+String(question).slice(0,1200);
+ const models=[process.env.GEMINI_MODEL||"gemini-3.8-flash","gemini-3.5-flash-lite"];
+ let upstream=null,payload={},status=0;
+ for(const model of [...new Set(models)]){
+  for(let attempt=0;attempt<2;attempt++){
+   upstream=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{
+    method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":apiKey},
+    body:JSON.stringify({contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{temperature:0.25,responseMimeType:"application/json"}}),
+    signal:AbortSignal.timeout(30000)
+   });
+   payload=await upstream.json().catch(()=>({}));status=upstream.status;
+   if(upstream.ok)break;
+   if(status!==503&&status!==429)break;
+   if(attempt===0)await new Promise(r=>setTimeout(r,1000));
+  }
+  if(upstream?.ok||(status!==503&&status!==429))break;
+ }
+ if(!upstream?.ok){console.error("Gemini error:",status,JSON.stringify(payload).slice(0,400));throw new Error("GEMINI_UPSTREAM_"+status);}
+ const raw=(payload.candidates||[]).flatMap(x=>x.content?.parts||[]).map(x=>x.text||"").join("").trim();
+ const parsed=JSON.parse(raw.replace(new RegExp("^"+String.fromCharCode(96).repeat(3)+"json\\s*","i"),"").replace(new RegExp(String.fromCharCode(96).repeat(3)+"$"),""));
+ return String(parsed.reply||"Savolingizni aniqroq yozing.").slice(0,1500);
+}
+const businessChatHits=new Map();
+bot.on("business_connection",async ctx=>{
+ const c=ctx.update.business_connection;
+ console.log("Telegram Business connection:",c?.id,"enabled:",c?.is_enabled,"can_reply:",c?.rights?.can_reply);
+});
+bot.on("business_message",async ctx=>{
+ const m=ctx.update.business_message;
+ if(!m?.business_connection_id||!m.chat||m.chat.type!=="private"||!m.text||m.from?.is_bot||m.from?.id===bot.botInfo?.id||m.sender_business_bot)return;
+ if(m.text.startsWith("/"))return;
+ const now=Date.now(),key=String(m.chat.id),recent=(businessChatHits.get(key)||[]).filter(t=>now-t<60000);
+ if(recent.length>=8)return;
+ recent.push(now);businessChatHits.set(key,recent);
+ try{
+  const reply=await askGemini(m.text,"business");
+  await ctx.telegram.sendMessage(m.chat.id,reply,{business_connection_id:m.business_connection_id});
+ }catch(e){
+  console.error("Business AI reply error:",e.message);
+  if(e.message==="GEMINI_API_KEY_MISSING")return;
+  try{await ctx.telegram.sendMessage(m.chat.id,"Kechirasiz, hozir avtomatik javob bera olmadim. Xabaringizni Davlatjon ko‘rib chiqadi.",{business_connection_id:m.business_connection_id});}catch(sendErr){console.error("Business fallback send error:",sendErr.message);}
+ }
+});
 app.post("/api/ai-chat", async (req,res) => {
  try {
   if(!req.tgUser) return res.status(401).json({error:"Telegram ichidan ilovani oching."});
-  const apiKey=process.env.GEMINI_API_KEY;
-  if(!apiKey) return res.status(503).json({error:"AI yordamchi ulanmagan. Administrator bilan bog‘laning."});
-  const uid=String(req.tgUser.id), question=String(req.body?.message||"").trim().slice(0,1000);
+  const question=String(req.body?.message||"").trim().slice(0,1000);
   if(question.length<2) return res.status(400).json({error:"Savolingizni yozing."});
-  const now=Date.now(), hits=(aiChatHits.get(uid)||[]).filter(t=>now-t<60000);
+  const uid=String(req.tgUser.id),now=Date.now(),hits=(aiChatHits.get(uid)||[]).filter(t=>now-t<60000);
   if(hits.length>=10) return res.status(429).json({error:"Biroz kuting, keyin yana yozing."});
-  hits.push(now); aiChatHits.set(uid,hits);
-  const prompt=[
-   "Sen Avto Test mini ilovasining AI yordamchisisan. Foydalanuvchiga savol tilida javob ber: o‘zbekcha savolga o‘zbekcha, ruscha savolga ruscha. Qisqa, sodda va muloyim yoz.",
-   "Ilova haqida: avtomaktab nazariy imtihoniga tayyorlanish, 100 ta bilet, imtihon rejimi, PRO obuna, referal takliflar, kunlik bonus va elektron hamyon mavjud.",
-   "Yo‘l harakati qoidalari va test savollarini tushuntir. Qonuniy me'yorlar yoki jarimalar bo‘yicha aniq ishonching bo‘lmasa, taxmin qilma va rasmiy manbadan tekshirishni tavsiya qil.",
-   "Foydalanuvchining balansini, pul yechish holatini, to‘lovini yoki akkaunt ma’lumotlarini ko‘ra olmaysan. Bunday savollarda ilovadagi Texnik yordam bo‘limiga yo‘naltir. Hech qachon karta raqami, CVV, SMS-kod, parol yoki pasport ma’lumotini so‘rama.",
-   "Faqat JSON qaytar: {\"reply\":\"1-5 jumlalik javob\"}. JSONdan tashqari matn yozma.",
-   "Savol: "+question
-  ].join("\n");
-  const models=[process.env.GEMINI_MODEL||"gemini-3.8-flash","gemini-3.5-flash-lite"];
-  let upstream=null,payload={},status=0;
-  for(const model of [...new Set(models)]){
-   for(let attempt=0;attempt<2;attempt++){
-    upstream=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{
-     method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":apiKey},
-     body:JSON.stringify({contents:[{role:"user",parts:[{text:prompt}]}],generationConfig:{temperature:0.25,responseMimeType:"application/json"}}),
-     signal:AbortSignal.timeout(30000)
-    });
-    payload=await upstream.json().catch(()=>({}));status=upstream.status;
-    if(upstream.ok)break;
-    if(status!==503&&status!==429)break;
-    if(attempt===0)await new Promise(r=>setTimeout(r,1000));
-   }
-   if(upstream?.ok||(status!==503&&status!==429))break;
-  }
-  if(!upstream?.ok){console.error("AI chat Gemini:",status,JSON.stringify(payload).slice(0,400));return res.status(502).json({error:"AI hozir javob bera olmayapti. Keyinroq urinib ko‘ring."});}
-  const raw=(payload.candidates||[]).flatMap(x=>x.content?.parts||[]).map(x=>x.text||"").join("").trim();
-  let answer;try{answer=JSON.parse(raw.replace(/^```json\s*/i,"").replace(/```$/,""));}catch(_){return res.status(502).json({error:"AI javobini o‘qib bo‘lmadi. Qayta urinib ko‘ring."});}
-  res.json({reply:String(answer.reply||"Savolingizni aniqroq yozing.").slice(0,1500)});
- }catch(e){console.error("AI chat:",e.message);res.status(502).json({error:"Ulanishda xatolik. Birozdan keyin urinib ko‘ring."});}
+  hits.push(now);aiChatHits.set(uid,hits);
+  const reply=await askGemini(question,"app");
+  res.json({reply});
+ }catch(e){console.error("AI chat:",e.message);res.status(e.message==="GEMINI_API_KEY_MISSING"?503:502).json({error:e.message==="GEMINI_API_KEY_MISSING"?"AI yordamchi ulanmagan. Administrator bilan bog‘laning.":"AI hozir javob bera olmayapti. Keyinroq urinib ko‘ring."});}
 });
 
 async function main(){
@@ -292,7 +323,7 @@ async function main(){
   await initDb();
   await adminExtra.init();
   await bot.telegram.setChatMenuButton(undefined,{type:"web_app",text:"🚘 Ilovani ochish",web_app:{url:APP_URL}});
-  await bot.telegram.setWebhook(`${APP_URL}${webhookPath}`,{secret_token:webhookSecret,drop_pending_updates:true});
+  await bot.telegram.setWebhook(`${APP_URL}${webhookPath}`,{secret_token:webhookSecret,drop_pending_updates:true,allowed_updates:["message","callback_query","pre_checkout_query","business_connection","business_message"]});
   dbReady=true;
   console.log("Database ready; Telegram webhook configured");
  }catch(e){console.error("Startup initialization failed:",e);process.exitCode=1;}
