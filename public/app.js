@@ -122,3 +122,18 @@ $("retryTest").onclick=()=>mode==="exam"?startExam():loadTicket(ticket);
 $("reviewAnswers").onclick=()=>{const box=$("reviewList"),show=box.classList.contains("hidden");if(show)renderReview();box.classList.toggle("hidden");$("reviewAnswers").textContent=show?"Yashirish":"Javoblarni ko‘rish";if(show)box.scrollIntoView({behavior:"smooth",block:"start"})};
 updateExamInfo();
 load();
+
+/* AI yordamchi chat */
+(()=>{
+ const form=$("aiChatForm"),input=$("aiChatInput"),box=$("aiChatMessages"),send=$("aiChatSend");
+ if(!form||!input||!box||!send)return;
+ function bubble(text,who){const el=document.createElement("div");el.className="ai-bubble "+(who==="user"?"ai-user":"ai-bot");el.textContent=text;box.append(el);box.scrollTop=box.scrollHeight;return el;}
+ form.addEventListener("submit",async e=>{
+  e.preventDefault();const message=input.value.trim();if(message.length<2)return;
+  bubble(message,"user");input.value="";send.disabled=true;send.textContent="...";
+  const pending=bubble("Javob tayyorlanmoqda...","bot");
+  try{const d=await api("/ai-chat",{method:"POST",body:JSON.stringify({message})});pending.textContent=d.reply||"Javob topilmadi.";}
+  catch(err){pending.textContent=err.message||"AI bilan bog‘lanib bo‘lmadi.";}
+  finally{send.disabled=false;send.textContent="Yuborish";box.scrollTop=box.scrollHeight;input.focus();}
+ });
+})();
