@@ -1,7 +1,12 @@
-const tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();
+const tg=window.Telegram?.WebApp;
+try{tg?.ready();tg?.expand();tg?.disableVerticalSwipes?.();tg?.setHeaderColor?.("#0b1020");tg?.setBackgroundColor?.("#0b1020");}catch{}
+window.addEventListener("load",()=>{try{tg?.expand();tg?.disableVerticalSwipes?.();}catch{}});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden){try{tg?.expand();tg?.disableVerticalSwipes?.();}catch{}}});
 function applyTheme(){const dark=(tg?.colorScheme||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"))==="dark";document.documentElement.dataset.theme=dark?"dark":"light";const bg=dark?"#0b1020":"#f1f4fb";try{tg?.setHeaderColor?.(bg);tg?.setBackgroundColor?.(bg);tg?.setBottomBarColor?.(bg)}catch{}}
 applyTheme();tg?.onEvent?.("themeChanged",applyTheme);
-const tap=t=>{try{tg?.HapticFeedback?.[t==="ok"||t==="err"?"notificationOccurred":"selectionChanged"](t==="ok"?"success":t==="err"?"error":undefined)}catch{}};
+let lastHapticAt=0;
+const tap=t=>{try{lastHapticAt=Date.now();if(t==="ok"||t==="err")tg?.HapticFeedback?.notificationOccurred?.(t==="ok"?"success":"error");else tg?.HapticFeedback?.impactOccurred?.("light");}catch{}};
+document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b||b.disabled)return;if(Date.now()-lastHapticAt>90)tap();},{capture:false});
 const $=id=>document.getElementById(id);let me=null,questions=[],answers=[],testBatch=0,testHasNext=false,mode="ticket",ticket=1,current=0,examTimer=null,secondsLeft=1500;
 let proMode=false,proActive=false;let toastTimer;function toast(s){const t=$("toast");t.textContent=s;t.style.display="block";clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.style.display="none",3500)}
 async function api(path,opts={}){const r=await fetch("/api"+path,{...opts,headers:{"Content-Type":"application/json","X-Telegram-Init-Data":tg?.initData||"",...(opts.headers||{})}});const d=await r.json();if(!r.ok)throw Object.assign(new Error(d.error||"Xatolik"),{data:d});return d}
