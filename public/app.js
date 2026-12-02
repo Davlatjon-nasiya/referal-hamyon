@@ -121,7 +121,7 @@ $("resultHome").onclick=()=>{$("resultScreen").classList.add("hidden");if(mode==
 $("retryTest").onclick=()=>mode==="exam"?startExam():loadTicket(ticket);
 $("reviewAnswers").onclick=()=>{const box=$("reviewList"),show=box.classList.contains("hidden");if(show)renderReview();box.classList.toggle("hidden");$("reviewAnswers").textContent=show?"Yashirish":"Javoblarni ko‘rish";if(show)box.scrollIntoView({behavior:"smooth",block:"start"})};
 updateExamInfo();
-load();
+load().then(()=>{const open=new URLSearchParams(location.search).get("open");if(["wallet","withdraw","invite"].includes(open)){showPage(open==="invite"?"invite":"wallet");if(open==="withdraw")setTimeout(()=>{const target=Number(me?.referrals||0)>=5?$("withdrawFormPanel"):$("withdrawGate");target?.scrollIntoView({behavior:"smooth",block:"center"});},500);}});
 
 /* AI yordamchi chat */
 (()=>{
