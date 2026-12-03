@@ -18,6 +18,8 @@ async function initDb(){
  CREATE TABLE IF NOT EXISTS referrals(id BIGSERIAL PRIMARY KEY,inviter_id BIGINT NOT NULL,invited_id BIGINT UNIQUE NOT NULL,reward BIGINT NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW());
  CREATE TABLE IF NOT EXISTS withdrawals(id BIGSERIAL PRIMARY KEY,user_id BIGINT NOT NULL,amount BIGINT NOT NULL,payout_method TEXT NOT NULL,payout_detail TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'pending',created_at TIMESTAMPTZ DEFAULT NOW());
  CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS ai_message_logs(id BIGSERIAL PRIMARY KEY,chat_id BIGINT NOT NULL,chat_type TEXT NOT NULL,username TEXT,first_name TEXT,message TEXT NOT NULL,reply TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+ CREATE INDEX IF NOT EXISTS idx_ai_message_logs_created ON ai_message_logs(created_at DESC);
  CREATE TABLE IF NOT EXISTS required_channels(channel TEXT PRIMARY KEY, added_at TIMESTAMPTZ DEFAULT NOW());
  CREATE TABLE IF NOT EXISTS withdrawal_reminders(user_id BIGINT NOT NULL,reminder_date DATE NOT NULL,sent_count INTEGER NOT NULL DEFAULT 0,last_sent_at TIMESTAMPTZ,PRIMARY KEY(user_id,reminder_date));
  CREATE TABLE IF NOT EXISTS test_results(id BIGSERIAL PRIMARY KEY,user_id BIGINT NOT NULL,score INTEGER NOT NULL,total INTEGER NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW());
@@ -245,6 +247,8 @@ app.post("/api/test/result",async(req,res)=>{
  res.json({score,total:ids.length,passed,review,reward,claimed,difficulty});
 });
 
+async function saveAiLog({chatId,chatType,from,message,reply}){try{await pool.query("INSERT INTO ai_message_logs(chat_id,chat_type,username,first_name,message,reply) VALUES($1,$2,$3,$4,$5,$6)",[String(chatId),chatType,from?.username||null,from?.first_name||null,String(message||"").slice(0,3000),String(reply||"").slice(0,3000)]);}catch(e){console.error("AI log save error",e.message);}}
+app.get("/api/admin/ai-logs",async(req,res)=>{if(!(await adminExtra.isAdmin(req)))return res.status(403).json({error:"Ruxsat yo‘q."});try{const q=await pool.query("SELECT id,chat_id,chat_type,username,first_name,message,reply,created_at FROM ai_message_logs ORDER BY created_at DESC LIMIT 100");res.json({logs:q.rows});}catch(e){console.error("AI logs read error",e);res.status(500).json({error:"AI tarixini olib bo‘lmadi."});}});
 const aiChatHits = new Map();
 const DAVLATJON_ASSISTANT_CONTEXT = [
  "Davlatjon — Farg‘ona viloyati bilan bog‘liq tadbirkor. Shaxsiy aloqa telefoni: +998 91 623 56 55 (foydalanuvchi bergan raqam: 91 623 56 55). Telefon yoki aloqa raqami so‘ralsa shu raqamni yubor. Joylashuv so‘ralsa aniq manzil katalog API ma’lumotida bo‘lsa yubor; bo‘lmasa faqat Farg‘ona viloyati deb ayt, ko‘cha/manzilni to‘qima. O‘zbek tilida muloqot qiladi; sodda, qisqa va aniq javoblarni yoqtiradi.",
@@ -262,7 +266,7 @@ async function askGemini(question, mode="app", history=[], liveContext="") {
  let personalProfile="";
   if(mode==="business"){try{const q=await pool.query("SELECT value FROM settings WHERE key='davlatjon_ai_profile'");personalProfile=String(q.rows[0]?.value||"").slice(0,12000);}catch(e){console.error("AI personal profile read error",e.message);}}
   const system = mode==="business"
-  ? ["Sen Davlatjonning shaxsiy Telegram Business akkaunti uchun tabiiy suhbatdosh yordamchisisan. Odamga o‘xshab, samimiy, sodda va vaziyatga mos yoz; robotga o‘xshagan rasmiy javoblar, ortiqcha ro‘yxatlar va har safar bir xil salomlashishdan qoch.", "Birinchi xabarda salom bo‘lsa, o‘zbekcha: Assalomu alaykum! Yaxshimisiz? Qanday xizmat bor edi? yoki vaziyatga mos tabiiy variant bilan javob ber. Assalomu alaykum desa Va alaykum assalom deb javob qaytar. Keyingi xabarlarda qayta salomlashma; oldingi gapni eslab suhbatni davom ettir.", "Suhbatdosh norasmiy yozsa, iliqroq ohangda yoz, hurmatni saqla. Savolga darhol javob ber. Davlatjonning o‘zi deb ko‘rsatma va uning nomidan shaxsiy va’da bermagin.", "Faqat ma’lum faktlardan foydalan; noma’lum narx, aksiya, mavjudlik yoki muddatni to‘qima, kerak bo‘lsa Davlatjon aniqlashtirishini ay.", "Mijozlarga Davlatjon nomidan xushmuomala javob ber, lekin o‘zingni Davlatjon deb tanishtirma; zarur bo‘lsa Davlatjon jamoasi deb ay."].join("\n") + "\nDavlatjonning admin panelga kiritgan shaxsiy profili:\n" + (personalProfile || "Qo‘shimcha profil kiritilmagan.") + "\n" + DAVLATJON_ASSISTANT_CONTEXT
+  ? ["Sen Davlatjonning shaxsiy Telegram Business akkaunti uchun tabiiy suhbatdosh yordamchisisan. Odamga o‘xshab, samimiy, sodda va vaziyatga mos yoz; robotga o‘xshagan rasmiy javoblar, ortiqcha ro‘yxatlar va har safar bir xil salomlashishdan qoch.", "Birinchi xabarda salom bo‘lsa, o‘zbekcha: Assalomu alaykum! Yaxshimisiz? Qanday xizmat bor edi? yoki vaziyatga mos tabiiy variant bilan javob ber. Assalomu alaykum desa Va alaykum assalom deb javob qaytar. Keyingi xabarlarda qayta salomlashma; oldingi gapni eslab suhbatni davom ettir.", "Suhbatdosh norasmiy yozsa, iliqroq ohangda yoz, hurmatni saqla. Savolga darhol javob ber. Davlatjonning o‘zi deb ko‘rsatma va uning nomidan shaxsiy va’da bermagin.", "Faqat ma’lum va tasdiqlangan faktlardan foydalan; noma’lum narx, aksiya, mavjudlik, muddat, manzil yoki huquqiy talabni to‘qima. Ishonching komil bo‘lmasa, bilmasligingni ay va Davlatjon aniqlashtirishini taklif qil.", "Sen Davlatjonning AI yordamchisisan. O‘zingni hech qachon Davlatjon deb tanishtirma; so‘rashsa AI yordamchisi ekaningni ochiq ay. Davlatjon haqidagi umumiy savollarga profil asosida javob ber. Biznes, savdo, reklama va mijozlarga xizmat bo‘yicha amaliy maslahat ber, ammo narx va shartlarni to‘qima. Davlatjon nomidan shaxsiy va’da, qarz yoki to‘lov majburiyatini olma. Telefon/aloqa so‘ralsa faqat tasdiqlangan kontaktni yub."].join("\n") + "\nDavlatjonning admin panelga kiritgan shaxsiy profili:\n" + (personalProfile || "Qo‘shimcha profil kiritilmagan.") + "\n" + DAVLATJON_ASSISTANT_CONTEXT
   : "Sen Avto Test mini ilovasining AI yordamchisisan. Unda avtomaktab nazariy imtihoniga tayyorlanish, biletlar, imtihon rejimi, PRO obuna, referal takliflar, kunlik bonus va elektron hamyon mavjud.\n"+DAVLATJON_ASSISTANT_CONTEXT;
  const transcript=history.slice(-12).map(x=>(x.role==="assistant"?"Yordamchi":"Suhbatdosh")+": "+String(x.text).slice(0,700)).join("\n");
  const prompt=system+"\nMandarin Nasiya mini ilovasidan olingan eng so‘nggi ma’lumotlar (faqat shu ma’lumotlar bor bo‘lsa ishlat):\n"+liveContext+"\nOldingi suhbat: "+(transcript||"Birinchi xabar.")+"\nYangi xabar: "+String(question).slice(0,1200)+"\nFaqat JSON qaytar: {\"reply\":\"tabiiy, qisqa javob\"}. JSONdan tashqari matn yozma.";
@@ -331,6 +335,7 @@ bot.on("message",async ctx=>{
   const reply=await askGemini(prompt,"business",history,"Guruhdagi suhbat. Faqat Davlatjon haqidagi savollarga javob ber.");
   if(!reply||reply.trim()==="NO_REPLY")return;
   await ctx.reply(reply,{reply_to_message_id:m.message_id});
+  await saveAiLog({chatId:m.chat.id,chatType:m.chat.type,from:m.from,message:m.text,reply});
   history.push({role:"user",text:m.text},{role:"assistant",text:reply});
   groupAboutHistory.set(key,history.slice(-10));
  }catch(e){console.error("Group about Davlatjon AI error:",e.message);}
@@ -348,6 +353,7 @@ bot.on("business_message",async ctx=>{
   const liveContext=await getMandarinLiveContext();
   const reply=await askGemini(m.text,"business",history,liveContext);
   await ctx.telegram.sendMessage(m.chat.id,reply,{business_connection_id:m.business_connection_id});
+  await saveAiLog({chatId:m.chat.id,chatType:"business_private",from:m.from,message:m.text,reply});
   history.push({role:"user",text:m.text},{role:"assistant",text:reply});
   businessChatHistory.set(key,history.slice(-12));
  }catch(e){
