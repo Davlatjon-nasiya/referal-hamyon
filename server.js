@@ -136,6 +136,7 @@ app.get("/api/growth",async(req,res)=>{try{
  FROM users u LEFT JOIN ranks r ON r.inviter_id=u.id WHERE COALESCE(r.referrals,0)>0 ORDER BY referrals DESC,u.created_at ASC LIMIT 10`,[uid]);
  const meq=await pool.query(`SELECT COALESCE((SELECT referrals FROM (SELECT inviter_id,COUNT(*)::int referrals FROM referrals WHERE (created_at AT TIME ZONE 'Asia/Tashkent')::date>=date_trunc('week',NOW() AT TIME ZONE 'Asia/Tashkent')::date GROUP BY inviter_id) x WHERE inviter_id=$1),0)::int referrals,
  COALESCE((SELECT streak FROM growth_daily WHERE user_id=$1 ORDER BY day DESC LIMIT 1),0)::int streak,
+ COALESCE((SELECT SUM(points) FROM growth_daily WHERE user_id=$1 AND day>=date_trunc('week',NOW() AT TIME ZONE 'Asia/Tashkent')::date),0)::int points,
  EXISTS(SELECT 1 FROM growth_daily WHERE user_id=$1 AND day=(NOW() AT TIME ZONE 'Asia/Tashkent')::date) checkedIn`,[uid]);
  const prizes=[180000,120000,80000,60000,40000,30000,25000,20000,15000,20000];
  res.json({budget:590000,me:meq.rows[0],items:q.rows.map((x,i)=>({rank:i+1,name:x.first_name||'Foydalanuvchi',referrals:x.referrals,league:x.league,prize:prizes[i]})),prizes});
