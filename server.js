@@ -314,6 +314,16 @@ bot.on("business_connection",async ctx=>{
  console.log("Telegram Business connection:",c?.id,"enabled:",c?.is_enabled,"can_reply:",c?.rights?.can_reply);
 });
 
+async function transcribeTelegramVoice(fileId){
+ const apiKey=process.env.GEMINI_API_KEY;if(!apiKey)throw new Error("GEMINI_API_KEY_MISSING");
+ const fileUrl=await bot.telegram.getFileLink(fileId),response=await fetch(fileUrl,{signal:AbortSignal.timeout(20000)});
+ if(!response.ok)throw new Error("VOICE_DOWNLOAD_FAILED");
+ const bytes=Buffer.from(await response.arrayBuffer());if(bytes.length>18*1024*1024)throw new Error("VOICE_TOO_LARGE");
+ const model=process.env.GEMINI_MODEL||"gemini-3.8-flash";
+ const upstream=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+encodeURIComponent(model)+":generateContent",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":apiKey},body:JSON.stringify({contents:[{role:"user",parts:[{text:"Audio xabarni asl tilida matnga ko‘chir. Faqat transkripsiyani qaytar."},{inlineData:{mimeType:"audio/ogg",data:bytes.toString("base64")}}]}],generationConfig:{temperature:0.1}}),signal:AbortSignal.timeout(30000)});
+ const data=await upstream.json().catch(()=>({}));if(!upstream.ok)throw new Error("VOICE_AI_"+upstream.status);
+ return (data.candidates||[]).flatMap(x=>x.content?.parts||[]).map(x=>x.text||"").join(" ").trim().slice(0,1200);
+}
 const groupAboutHits = new Map();
 const groupAboutHistory = new Map();
 function isAboutDavlatjon(text) {
@@ -322,20 +332,22 @@ function isAboutDavlatjon(text) {
 }
 bot.on("message",async ctx=>{
  const m=ctx.message;
- if(!m?.chat||!["group","supergroup"].includes(m.chat.type)||!m.text||m.from?.is_bot||m.from?.id===bot.botInfo?.id)return;
- if(m.text.startsWith("/"))return;
- const botMention=String(m.text).includes("@"+(bot.botInfo?.username||"").toLowerCase());
- if(!isAboutDavlatjon(m.text)&&!botMention)return;
+ if(!m?.chat||!["group","supergroup"].includes(m.chat.type)||(!m.text&&!m.voice)||m.from?.is_bot||m.from?.id===bot.botInfo?.id)return;
+ if(m.text?.startsWith("/"))return;
+ const rawText=String(m.text||m.caption||"");
+ const botMention=rawText.toLowerCase().includes("@"+(bot.botInfo?.username||"").toLowerCase());
+ if(!isAboutDavlatjon(rawText)&&!botMention&&!(m.voice&&m.reply_to_message?.from?.id===bot.botInfo?.id))return;
  const now=Date.now(),key=String(m.chat.id),recent=(groupAboutHits.get(key)||[]).filter(t=>now-t<60000);
  if(recent.length>=3)return;
  recent.push(now);groupAboutHits.set(key,recent);
  try{
   const history=groupAboutHistory.get(key)||[];
-  const prompt="Telegram guruhidagi xabar: "+m.text+"\\nGuruh nomidan emas, Davlatjon haqida so‘ralgan bo‘lsa qisqa va tabiiy javob ber. Agar xabar aslida Davlatjon haqida bo‘lmasa yoki savol bo‘lmasa, aynan NO_REPLY deb javob qaytar. Uni Davlatjonning o‘zi deb ko‘rsatma; zarur bo‘lsa AI yordamchisi ekaningni ayt.";
+  const userText=m.voice?"Ovozli xabar: "+await transcribeTelegramVoice(m.voice.file_id):rawText;
+  const prompt="Telegram guruhidagi xabar: "+userText+"\\nGuruh nomidan emas, Davlatjon haqida so‘ralgan bo‘lsa qisqa va tabiiy javob ber. Agar xabar aslida Davlatjon haqida bo‘lmasa yoki savol bo‘lmasa, aynan NO_REPLY deb javob qaytar. Uni Davlatjonning o‘zi deb ko‘rsatma; zarur bo‘lsa AI yordamchisi ekaningni ayt.";
   const reply=await askGemini(prompt,"business",history,"Guruhdagi suhbat. Faqat Davlatjon haqidagi savollarga javob ber.");
   if(!reply||reply.trim()==="NO_REPLY")return;
   await ctx.reply(reply,{reply_to_message_id:m.message_id});
-  await saveAiLog({chatId:m.chat.id,chatType:m.chat.type,from:m.from,message:m.text,reply});
+  await saveAiLog({chatId:m.chat.id,chatType:m.chat.type,from:m.from,message:userText,reply});
   history.push({role:"user",text:m.text},{role:"assistant",text:reply});
   groupAboutHistory.set(key,history.slice(-10));
  }catch(e){console.error("Group about Davlatjon AI error:",e.message);}
@@ -343,7 +355,7 @@ bot.on("message",async ctx=>{
 
 bot.on("business_message",async ctx=>{
  const m=ctx.update.business_message;
- if(!m?.business_connection_id||!m.chat||m.chat.type!=="private"||!m.text||m.from?.is_bot||m.from?.id===bot.botInfo?.id||m.sender_business_bot)return;
+ if(!m?.business_connection_id||!m.chat||m.chat.type!=="private"||(!m.text&&!m.voice)||m.from?.is_bot||m.from?.id===bot.botInfo?.id||m.sender_business_bot)return;
  if(m.text.startsWith("/"))return;
  const now=Date.now(),key=String(m.chat.id),recent=(businessChatHits.get(key)||[]).filter(t=>now-t<60000);
  if(recent.length>=8)return;
@@ -351,9 +363,10 @@ bot.on("business_message",async ctx=>{
  try{
   const history=businessChatHistory.get(key)||[];
   const liveContext=await getMandarinLiveContext();
-  const reply=await askGemini(m.text,"business",history,liveContext);
+  const userText=m.voice?"Ovozli xabar: "+await transcribeTelegramVoice(m.voice.file_id):m.text;
+  const reply=await askGemini(userText,"business",history,liveContext);
   await ctx.telegram.sendMessage(m.chat.id,reply,{business_connection_id:m.business_connection_id});
-  await saveAiLog({chatId:m.chat.id,chatType:"business_private",from:m.from,message:m.text,reply});
+  await saveAiLog({chatId:m.chat.id,chatType:"business_private",from:m.from,message:userText,reply});
   history.push({role:"user",text:m.text},{role:"assistant",text:reply});
   businessChatHistory.set(key,history.slice(-12));
  }catch(e){
