@@ -113,6 +113,18 @@ app.get("/api/pro/status",async(req,res)=>{const p=await hasActivePro(req.tgUser
 app.post("/api/pro/invoice",async(req,res)=>{try{const userId=Number(req.tgUser.id),payload="avtopro:"+userId+":"+crypto.randomBytes(8).toString("hex");const link=await bot.telegram.callApi("createInvoiceLink",{title:"AVTO MAKTAB PRO",description:"30 kunlik PRO testlar obunasi",payload,currency:"XTR",prices:[{label:"30 kunlik PRO",amount:10}]});res.json({url:link});}catch(e){console.error("PRO invoice error",e);res.status(500).json({error:"To‘lov oynasini yaratib bo‘lmadi. Qayta urinib ko‘ring."});}});
 app.get("/api/daily/status",async(req,res)=>{try{const q=await pool.query("SELECT 1 FROM daily_bonus_claims WHERE user_id=$1 AND bonus_date=(NOW() AT TIME ZONE 'Asia/Tashkent')::date",[Number(req.tgUser.id)]);res.json({claimed:q.rowCount>0,amount:5000});}catch(e){console.error("Daily bonus status error",e);res.status(500).json({error:"Kunlik bonus holatini yuklab bo‘lmadi."});}});
 app.post("/api/daily/claim",async(req,res)=>{const uid=Number(req.tgUser.id),c=await pool.connect();try{await c.query("BEGIN");const q=await c.query("INSERT INTO daily_bonus_claims(user_id,bonus_date,amount) VALUES($1,(NOW() AT TIME ZONE 'Asia/Tashkent')::date,5000) ON CONFLICT(user_id,bonus_date) DO NOTHING RETURNING amount",[uid]);if(!q.rowCount){await c.query("ROLLBACK");return res.status(409).json({error:"Bugungi bonusni oldingiz.",claimed:true});}await c.query("UPDATE users SET balance=balance+5000 WHERE id=$1",[uid]);await c.query("COMMIT");res.json({ok:true,amount:5000});}catch(e){await c.query("ROLLBACK").catch(()=>{});console.error("Daily bonus claim error",e);res.status(500).json({error:"Bonusni olishda xatolik."});}finally{c.release();}});
+app.post("/api/admin/growth/payout",async(req,res)=>{if(!(await adminExtra.isAdmin(req)))return res.status(403).json({error:"Ruxsat yo‘q."});const c=await pool.connect();try{
+ await c.query('BEGIN');await c.query("SELECT pg_advisory_xact_lock(5902026)");
+ const wk=await c.query("SELECT (date_trunc('week',NOW() AT TIME ZONE 'Asia/Tashkent')::date-7)::date AS ws");
+ const week=wk.rows[0].ws;
+ const already=await c.query("SELECT 1 FROM growth_weekly_payouts WHERE week_start=$1",[week]);
+ if(already.rowCount){await c.query('ROLLBACK');return res.status(409).json({error:'O‘tgan hafta mukofotlari allaqachon tarqatilgan.'});}
+ const rank=await c.query(`SELECT inviter_id,COUNT(*)::int referrals FROM referrals WHERE (created_at AT TIME ZONE 'Asia/Tashkent')::date >= $1 AND (created_at AT TIME ZONE 'Asia/Tashkent')::date < $1+7 GROUP BY inviter_id HAVING COUNT(*)>0 ORDER BY referrals DESC,MIN(created_at) ASC LIMIT 10`,[week]);
+ const prizes=[180000,120000,80000,60000,40000,30000,25000,20000,15000,20000];let total=0,paid=0;
+ for(let i=0;i<rank.rows.length;i++){const amount=prizes[i];await c.query("UPDATE users SET balance=balance+$1 WHERE id=$2",[amount,rank.rows[i].inviter_id]);total+=amount;paid++;}
+ await c.query("INSERT INTO growth_weekly_payouts(week_start,total_amount,paid_users) VALUES($1,$2,$3)",[week,total,paid]);
+ await c.query('COMMIT');res.json({ok:true,weekStart:week,total,paidUsers:paid,message:"Haftalik mukofotlar hamyonlarga qo‘shildi."});
+ }catch(e){await c.query('ROLLBACK').catch(()=>{});console.error('Growth payout error',e);res.status(500).json({error:'Mukofotlarni tarqatishda xatolik.'});}finally{c.release();}});
 app.get("/api/growth",async(req,res)=>{try{
  const uid=Number(req.tgUser.id);
  const q=await pool.query(`WITH bounds AS (SELECT date_trunc('week',NOW() AT TIME ZONE 'Asia/Tashkent')::date AS ws),
