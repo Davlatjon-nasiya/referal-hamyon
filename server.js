@@ -31,6 +31,10 @@ async function initDb(){
  CREATE TABLE IF NOT EXISTS wheel_history(id BIGSERIAL PRIMARY KEY,user_id BIGINT NOT NULL,spin_date DATE NOT NULL,spin_number INTEGER NOT NULL,prize_type TEXT NOT NULL,prize_amount BIGINT NOT NULL DEFAULT 0,created_at TIMESTAMPTZ DEFAULT NOW(),UNIQUE(user_id,spin_date,spin_number));
  CREATE TABLE IF NOT EXISTS story_bonus_claims(id BIGSERIAL PRIMARY KEY,user_id BIGINT NOT NULL UNIQUE,status TEXT NOT NULL DEFAULT 'pending',created_at TIMESTAMPTZ DEFAULT NOW(),reviewed_at TIMESTAMPTZ);
  CREATE TABLE IF NOT EXISTS daily_bonus_claims(user_id BIGINT NOT NULL,bonus_date DATE NOT NULL,amount BIGINT NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW(),PRIMARY KEY(user_id,bonus_date));\n CREATE TABLE IF NOT EXISTS wallet_broadcasts(id BIGSERIAL PRIMARY KEY,admin_id BIGINT NOT NULL,amount BIGINT NOT NULL,recipient_count INTEGER NOT NULL,created_at TIMESTAMPTZ DEFAULT NOW());`);
+ await pool.query(`
+ CREATE TABLE IF NOT EXISTS growth_daily(user_id BIGINT NOT NULL,day DATE NOT NULL,streak INTEGER NOT NULL DEFAULT 1,points INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,day));
+ CREATE TABLE IF NOT EXISTS growth_weekly_payouts(week_start DATE PRIMARY KEY,total_amount BIGINT NOT NULL,paid_users INTEGER NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+ `); 
  await pool.query("ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS consent_at TIMESTAMPTZ");
  await pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS phone TEXT");
  await pool.query("CREATE INDEX IF NOT EXISTS idx_referrals_inviter ON referrals(inviter_id)");
@@ -109,6 +113,34 @@ app.get("/api/pro/status",async(req,res)=>{const p=await hasActivePro(req.tgUser
 app.post("/api/pro/invoice",async(req,res)=>{try{const userId=Number(req.tgUser.id),payload="avtopro:"+userId+":"+crypto.randomBytes(8).toString("hex");const link=await bot.telegram.callApi("createInvoiceLink",{title:"AVTO MAKTAB PRO",description:"30 kunlik PRO testlar obunasi",payload,currency:"XTR",prices:[{label:"30 kunlik PRO",amount:10}]});res.json({url:link});}catch(e){console.error("PRO invoice error",e);res.status(500).json({error:"To‘lov oynasini yaratib bo‘lmadi. Qayta urinib ko‘ring."});}});
 app.get("/api/daily/status",async(req,res)=>{try{const q=await pool.query("SELECT 1 FROM daily_bonus_claims WHERE user_id=$1 AND bonus_date=(NOW() AT TIME ZONE 'Asia/Tashkent')::date",[Number(req.tgUser.id)]);res.json({claimed:q.rowCount>0,amount:5000});}catch(e){console.error("Daily bonus status error",e);res.status(500).json({error:"Kunlik bonus holatini yuklab bo‘lmadi."});}});
 app.post("/api/daily/claim",async(req,res)=>{const uid=Number(req.tgUser.id),c=await pool.connect();try{await c.query("BEGIN");const q=await c.query("INSERT INTO daily_bonus_claims(user_id,bonus_date,amount) VALUES($1,(NOW() AT TIME ZONE 'Asia/Tashkent')::date,5000) ON CONFLICT(user_id,bonus_date) DO NOTHING RETURNING amount",[uid]);if(!q.rowCount){await c.query("ROLLBACK");return res.status(409).json({error:"Bugungi bonusni oldingiz.",claimed:true});}await c.query("UPDATE users SET balance=balance+5000 WHERE id=$1",[uid]);await c.query("COMMIT");res.json({ok:true,amount:5000});}catch(e){await c.query("ROLLBACK").catch(()=>{});console.error("Daily bonus claim error",e);res.status(500).json({error:"Bonusni olishda xatolik."});}finally{c.release();}});
+app.get("/api/growth",async(req,res)=>{try{
+ const uid=Number(req.tgUser.id);
+ const q=await pool.query(`WITH bounds AS (SELECT date_trunc('week',NOW() AT TIME ZONE 'Asia/Tashkent')::date AS ws),
+ ranks AS (SELECT r.inviter_id,COUNT(*)::int referrals FROM referrals r,bounds b WHERE (r.created_at AT TIME ZONE 'Asia/Tashkent')::date>=b.ws AND (r.created_at AT TIME ZONE 'Asia/Tashkent')::date<b.ws+7 GROUP BY r.inviter_id),
+ mine AS (SELECT COALESCE(referrals,0)::int referrals FROM ranks WHERE inviter_id=$1),
+ streak AS (SELECT streak FROM growth_daily WHERE user_id=$1 ORDER BY day DESC LIMIT 1)
+ SELECT u.id,u.first_name,COALESCE(r.referrals,0)::int referrals,
+ CASE WHEN COALESCE(r.referrals,0)>=20 THEN 'Diamond' WHEN COALESCE(r.referrals,0)>=10 THEN 'Gold' WHEN COALESCE(r.referrals,0)>=5 THEN 'Silver' WHEN COALESCE(r.referrals,0)>=1 THEN 'Bronze' ELSE 'Boshlovchi' END league
+ FROM users u LEFT JOIN ranks r ON r.inviter_id=u.id WHERE COALESCE(r.referrals,0)>0 ORDER BY referrals DESC,u.created_at ASC LIMIT 10`,[uid]);
+ const meq=await pool.query(`SELECT COALESCE((SELECT referrals FROM (SELECT inviter_id,COUNT(*)::int referrals FROM referrals WHERE (created_at AT TIME ZONE 'Asia/Tashkent')::date>=date_trunc('week',NOW() AT TIME ZONE 'Asia/Tashkent')::date GROUP BY inviter_id) x WHERE inviter_id=$1),0)::int referrals,
+ COALESCE((SELECT streak FROM growth_daily WHERE user_id=$1 ORDER BY day DESC LIMIT 1),0)::int streak,
+ EXISTS(SELECT 1 FROM growth_daily WHERE user_id=$1 AND day=(NOW() AT TIME ZONE 'Asia/Tashkent')::date) checkedIn`,[uid]);
+ const prizes=[180000,120000,80000,60000,40000,30000,25000,20000,15000,20000];
+ res.json({budget:590000,me:meq.rows[0],items:q.rows.map((x,i)=>({rank:i+1,name:x.first_name||'Foydalanuvchi',referrals:x.referrals,league:x.league,prize:prizes[i]})),prizes});
+ }catch(e){console.error('Growth dashboard error',e);res.status(500).json({error:'Musobaqa ma’lumotlarini yuklab bo‘lmadi.'});}});
+app.post("/api/growth/checkin",async(req,res)=>{const uid=Number(req.tgUser.id),c=await pool.connect();try{
+ await c.query('BEGIN');
+ const q=await c.query(`SELECT day,streak FROM growth_daily WHERE user_id=$1 ORDER BY day DESC LIMIT 1 FOR UPDATE`,[uid]);
+ const today=await c.query("SELECT (NOW() AT TIME ZONE 'Asia/Tashkent')::date AS d");
+ const day=today.rows[0].d;
+ if(q.rowCount&&String(q.rows[0].day).slice(0,10)===String(day).slice(0,10)){await c.query('ROLLBACK');return res.status(409).json({error:'Bugungi kirish bonusingiz belgilangan.',checkedIn:true});}
+ const yesterday=await c.query("SELECT ((NOW() AT TIME ZONE 'Asia/Tashkent')::date-1)::date AS d");
+ const streak=q.rowCount&&String(q.rows[0].day).slice(0,10)===String(yesterday.rows[0].d).slice(0,10)?Number(q.rows[0].streak)+1:1;
+ const points=streak%7===0?50:10;
+ await c.query('INSERT INTO growth_daily(user_id,day,streak,points) VALUES($1,$2,$3,$4) ON CONFLICT(user_id,day) DO NOTHING',[uid,day,streak,points]);
+ await c.query('COMMIT');
+ res.json({ok:true,streak,points,weeklyBonus:streak%7===0?true:false,message:streak%7===0?'7 kunlik seriya! 50 ball oldingiz.':'Kunlik kirish uchun 10 ball oldingiz.'});
+ }catch(e){await c.query('ROLLBACK').catch(()=>{});console.error('Growth checkin error',e);res.status(500).json({error:'Kunlik vazifani bajarib bo‘lmadi.'});}finally{c.release();}});
 app.get("/api/leaderboard",async(req,res)=>{try{const q=await pool.query("SELECT u.first_name,COUNT(r.id)::int referrals FROM users u JOIN referrals r ON r.inviter_id=u.id GROUP BY u.id,u.first_name ORDER BY referrals DESC,u.created_at ASC LIMIT 10");res.json({items:q.rows.map((x,i)=>({rank:i+1,name:x.first_name||"Foydalanuvchi",referrals:x.referrals}))});}catch(e){console.error("Leaderboard error",e);res.status(500).json({error:"Reytingni yuklab bo‘lmadi."});}});
 app.get("/api/recent-paid",async(req,res)=>{try{const r=await pool.query("SELECT amount,created_at FROM withdrawals WHERE status='paid' AND amount<=3000000 ORDER BY created_at DESC LIMIT 20");res.json({items:r.rows.map(x=>({amount:Number(x.amount),createdAt:x.created_at}))});}catch(e){console.error("Recent paid error",e);res.status(500).json({error:"To‘lovlar tarixini yuklab bo‘lmadi."});}});
 app.get("/api/me",async(req,res)=>{const id=Number(req.tgUser.id),[u,r,p]=await Promise.all([pool.query("SELECT balance,first_name FROM users WHERE id=$1",[id]),pool.query("SELECT COUNT(*)::int n FROM referrals WHERE inviter_id=$1",[id]),pool.query("SELECT COALESCE(SUM(amount),0)::bigint n FROM withdrawals WHERE user_id=$1 AND status='pending'",[id])]);const walletNumber=maskedWallet(id);res.json({balance:Number(u.rows[0]?.balance||0),referrals:r.rows[0].n,withdrawEligible:r.rows[0].n>=5,pending:Number(p.rows[0].n),name:u.rows[0]?.first_name||"",walletNumber,botUsername:String(process.env.BOT_USERNAME||"").trim().replace(/^@+/,""),isAdmin:id===ADMIN_ID});});
