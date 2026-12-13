@@ -108,6 +108,22 @@ module.exports = function ({ app, pool, bot, ADMIN_ID, APP_URL }) {
     }
   });
 
+
+  // Giftol API proxy: secret key remains on the server.
+  async function giftolRequest(method,path,body){
+    const key=String(process.env.GIFTOL_API_KEY||"").trim();
+    if(!key)throw new Error("GIFTOL_API_KEY Render Environment’da sozlanmagan.");
+    const response=await fetch("https://giftol.uz/api/v1"+path,{method,headers:{Authorization:"Bearer "+key,Accept:"application/json",...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
+    const raw=await response.text();let data;try{data=raw?JSON.parse(raw):{};}catch{data={raw:raw.slice(0,1000)};}
+    if(!response.ok||data.ok===false){const e=new Error(String(data.error||data.message||data.code||("Giftol HTTP "+response.status)).slice(0,400));e.status=response.status;e.data=data;throw e;}return data;
+  }
+  app.get("/api/admin/giftol/balance",async(req,res)=>{if(!(await isAdmin(req)))return res.status(403).json({error:"Ruxsat yo‘q."});try{res.json(await giftolRequest("GET","/balance"));}catch(e){console.error("Giftol balance:",e.message);res.status(e.status||502).json({error:e.message});}});
+  app.get("/api/admin/giftol/services",async(req,res)=>{if(!(await isAdmin(req)))return res.status(403).json({error:"Ruxsat yo‘q."});try{res.json(await giftolRequest("GET","/services"));}catch(e){console.error("Giftol services:",e.message);res.status(e.status||502).json({error:e.message});}});
+  app.get("/api/admin/giftol/price",async(req,res)=>{if(!(await isAdmin(req)))return res.status(403).json({error:"Ruxsat yo‘q."});const type=String(req.query.type||"").trim().slice(0,40),quantity=String(req.query.quantity||"").trim();if(!type||!/^\d+$/.test(quantity))return res.status(400).json({error:"Xizmat turi va miqdorni kiriting."});try{res.json(await giftolRequest("GET","/price?type="+encodeURIComponent(type)+"&quantity="+encodeURIComponent(quantity)));}catch(e){console.error("Giftol price:",e.message);res.status(e.status||502).json({error:e.message,details:e.data||null});}});
+  app.post("/api/admin/giftol/order",async(req,res)=>{if(!(await isAdmin(req)))return res.status(403).json({error:"Ruxsat yo‘q."});const type=String(req.body.type||"").trim().slice(0,40),username=String(req.body.username||"").trim().replace(/^@+/,"").slice(0,100),quantity=Number(req.body.quantity);if(!/^[a-zA-Z0-9_-]{2,40}$/.test(type)||!/^[a-zA-Z0-9_.]{3,100}$/.test(username)||!Number.isSafeInteger(quantity)||quantity<1||quantity>1000000)return res.status(400).json({error:"Xizmat turi, username yoki miqdor noto‘g‘ri."});try{res.json(await giftolRequest("POST","/order",{type,username,quantity}));}catch(e){console.error("Giftol order:",e.message);res.status(e.status||502).json({error:e.message,details:e.data||null});}});
+  app.get("/api/admin/giftol/order",async(req,res)=>{if(!(await isAdmin(req)))return res.status(403).json({error:"Ruxsat yo‘q."});const id=String(req.query.id||"").trim().slice(0,100);if(!id)return res.status(400).json({error:"Buyurtma ID kiriting."});try{res.json(await giftolRequest("GET","/order?id="+encodeURIComponent(id)));}catch(e){console.error("Giftol order status:",e.message);res.status(e.status||502).json({error:e.message,details:e.data||null});}});
+  app.get("/api/admin/giftol/orders",async(req,res)=>{if(!(await isAdmin(req)))return res.status(403).json({error:"Ruxsat yo‘q."});try{res.json(await giftolRequest("GET","/orders"));}catch(e){console.error("Giftol orders:",e.message);res.status(e.status||502).json({error:e.message,details:e.data||null});}});
+
   return {
     isAdmin,
     async init() {
