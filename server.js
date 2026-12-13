@@ -106,7 +106,7 @@ app.use("/api/referral/prepare-share",rateLimit(10,60000));
 app.use("/api/referral/send-poster",rateLimit(5,60000));
 const adminExtra=require("./admin-extra")({app,pool,bot,ADMIN_ID,APP_URL});
 // GiftOl mijozlar API integratsiyasi
-require("./giftol")({app,pool});
+const giftolIntegration=require("./giftol")({app,pool});
 
 
 app.get("/api/wheel/status",async(req,res)=>{try{const r=await pool.query("SELECT spins_used FROM wheel_daily WHERE user_id=$1 AND spin_date=(NOW() AT TIME ZONE 'Asia/Tashkent')::date",[Number(req.tgUser.id)]);const used=Number(r.rows[0]?.spins_used||0);res.json({used,remaining:Math.max(0,3-used),dailyLimit:3});}catch(e){console.error("Wheel status error",e);res.status(500).json({error:"Baraban holatini yuklab bo‘lmadi."});}});
@@ -447,6 +447,7 @@ async function main(){
  try{
   await initDb();
   await adminExtra.init();
+  await giftolIntegration.init();
   await bot.telegram.setChatMenuButton(undefined,{type:"web_app",text:"🚘 Ilovani ochish",web_app:{url:APP_URL}});
   await bot.telegram.setWebhook(`${APP_URL}${webhookPath}`,{secret_token:webhookSecret,drop_pending_updates:true,allowed_updates:["message","callback_query","pre_checkout_query","business_connection","business_message"]});
   dbReady=true;
