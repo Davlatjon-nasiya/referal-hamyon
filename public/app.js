@@ -13,7 +13,7 @@ function showRequiredChannels(channels){let box=document.getElementById("require
 async function api(path,opts={}){const r=await fetch("/api"+path,{...opts,headers:{"Content-Type":"application/json","X-Telegram-Init-Data":tg?.initData||"",...(opts.headers||{})}});const d=await r.json();if(!r.ok){if(r.status===403&&Array.isArray(d.requiredChannels))showRequiredChannels(d.requiredChannels);throw Object.assign(new Error(d.error||"Xatolik"),{data:d});}const gate=document.getElementById("requiredChannelsGate");if(gate)gate.remove();return d}
 const money=n=>Number(n||0).toLocaleString("uz-UZ");
 function showPage(name){if(name==="tests"){window.scrollTo({top:0,behavior:"instant"});document.documentElement.scrollTop=0;document.body.scrollTop=0;}document.querySelectorAll(".page").forEach(x=>x.classList.toggle("hidden",x.id!=="page-"+name));document.querySelectorAll(".nav-item").forEach(x=>x.classList.toggle("active",x.dataset.page===name));}
-document.querySelectorAll(".nav-item").forEach(x=>x.onclick=()=>{if(x.dataset.page==="admin"){location.href="/admin.html";return;}showPage(x.dataset.page);if(x.dataset.page==="wallet")loadRecentPaid()});
+document.querySelectorAll(".nav-item").forEach(x=>x.onclick=()=>{if(x.dataset.page==="admin"){location.href="/admin.html";return;}showPage(x.dataset.page);if(x.dataset.page==="wallet")loadRecentPaid();if(x.dataset.page==="giftol"){giftolLoadBalance();giftolLoadOrders();}});
 
 let recentPaidItems=[],recentPaidIndex=0,recentPaidTimer=null;
 function renderRecentPaid(){const box=$("recentPaidList");if(!box)return;if(!recentPaidItems.length){box.innerHTML="<p class='muted'>Hozircha tasdiqlangan yechimlar yo‘q.</p>";return;}const x=recentPaidItems[recentPaidIndex%recentPaidItems.length];box.innerHTML="<article class='news'><b>💸 Foydalanuvchi · "+money(x.amount)+" so‘m</b><p>To‘lov tasdiqlangan · "+new Date(x.createdAt).toLocaleString("uz-UZ")+"</p></article>";recentPaidIndex=(recentPaidIndex+1)%recentPaidItems.length;}
@@ -138,4 +138,57 @@ load().then(()=>{const open=new URLSearchParams(location.search).get("open");if(
   catch(err){pending.textContent=err.message||"AI bilan bog‘lanib bo‘lmadi.";}
   finally{send.disabled=false;send.textContent="Yuborish";box.scrollTop=box.scrollHeight;input.focus();}
  });
+})();
+
+/* GiftOl mijozlar bo‘limi */
+(()=>{
+ const $=id=>document.getElementById(id); if(!$("giftolType"))return;
+ let lastPrice=null,lastParams=null,busy=false;
+ const setMsg=(t)=>$("giftolMessage").textContent=t;
+ function typeChanged(){
+  const t=$("giftolType").value;
+  $("giftolQuantityWrap").classList.toggle("hidden",!["stars","smm","pubg","ff"].includes(t));
+  $("giftolMonthsWrap").classList.toggle("hidden",t!=="premium");
+  $("giftolGiftWrap").classList.toggle("hidden",t!=="gift");
+  $("giftolTextWrap").classList.toggle("hidden",t!=="gift");
+  $("giftolSlugWrap").classList.toggle("hidden",t!=="nft");
+  lastPrice=null;$("giftolBuy").disabled=true;$("giftolPrice").textContent="Narxni hisoblang";
+ }
+ function params(){
+  const type=$("giftolType").value,p={type};
+  const username=$("giftolUsername").value.trim().replace(/^@+/,"");
+  if(["stars","premium","gift","nft"].includes(type)){if(!username)throw Error("Telegram username kiriting.");p.username=username;}
+  if(["stars","smm","pubg","ff"].includes(type)){const n=Number($("giftolQuantity").value);if(!Number.isSafeInteger(n)||n<1)throw Error("Miqdorni to‘g‘ri kiriting.");p.quantity=n;}
+  if(type==="premium")p.months=Number($("giftolMonths").value);
+  if(type==="gift"){p.gift_id=$("giftolGiftId").value.trim();if(!p.gift_id)throw Error("Gift ID kiriting.");if($("giftolText").value.trim())p.text=$("giftolText").value.trim();}
+  if(type==="nft"){p.slug=$("giftolSlug").value.trim();if(!p.slug)throw Error("NFT slug kiriting.");}
+  return p;
+ }
+ async function calculate(){
+  try{const p=params();setMsg("Narx olinmoqda…");$("giftolCalc").disabled=true;
+   const q=new URLSearchParams(p);const d=await api("/giftol/price?"+q.toString());
+   if(!Number.isSafeInteger(Number(d.customerPrice))||Number(d.customerPrice)<=0)throw Error("GiftOl narx javobidan summa aniqlanmadi. Buyurtma berilmadi.");
+   lastPrice=Number(d.customerPrice);lastParams=p;
+   $("giftolPrice").textContent=money(lastPrice)+" so‘m";$("giftolBuy").disabled=false;
+   setMsg("Narx yangilandi. Buyurtma berishda narx serverda yana tekshiriladi.");
+  }catch(e){lastPrice=null;$("giftolBuy").disabled=true;$("giftolPrice").textContent="Narx aniqlanmadi";setMsg(e.message);}
+  finally{$("giftolCalc").disabled=false;}
+ }
+ async function buy(){
+  if(busy||!lastPrice||!lastParams)return;
+  if(!confirm(money(lastPrice)+" so‘m hamyoningizdan yechilsinmi?"))return;
+  busy=true;$("giftolBuy").disabled=true;setMsg("Buyurtma yuborilmoqda…");
+  try{const d=await api("/giftol/order",{method:"POST",body:JSON.stringify(lastParams)});
+   if(d.pending)setMsg(d.message);else setMsg("Buyurtma qabul qilindi. Ref: "+d.ref);
+   lastPrice=null;lastParams=null;$("giftolPrice").textContent="Narxni hisoblang";await giftolLoadBalance();await loadGiftolOrders();
+  }catch(e){setMsg(e.message);$("giftolBuy").disabled=false;}
+  finally{busy=false;}
+ }
+ window.giftolLoadBalance=async()=>{try{const d=await api("/me");$("giftolBalance").textContent="Hamyon: "+money(d.balance)+" so‘m";}catch(e){$("giftolBalance").textContent=e.message;}};
+ window.giftolLoadOrders=loadGiftolOrders;
+ async function loadGiftolOrders(){try{const d=await api("/giftol/orders"),box=$("giftolOrders");box.innerHTML="";if(!d.orders?.length){box.textContent="Hozircha buyurtma yo‘q.";return;}for(const o of d.orders){const el=document.createElement("div");el.className="giftol-order";const b=document.createElement("b");b.textContent="#"+o.id+" · "+o.service_type.toUpperCase();const p=document.createElement("p");p.textContent=money(o.amount)+" so‘m · "+o.status+" · "+o.ref;el.append(b,p);box.append(el);}}catch(e){$("giftolOrders").textContent=e.message;}}
+ $("giftolType").addEventListener("change",typeChanged);$("giftolCalc").onclick=calculate;$("giftolBuy").onclick=buy;
+ $("giftolRefresh").onclick=loadGiftolOrders;
+ $("giftolServicesLoad").onclick=async()=>{try{const d=await api("/giftol/services");$("giftolServices").textContent=JSON.stringify(d,null,2);}catch(e){$("giftolServices").textContent=e.message;}};
+ typeChanged();
 })();
