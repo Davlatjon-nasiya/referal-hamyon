@@ -178,7 +178,7 @@ load().then(()=>{const open=new URLSearchParams(location.search).get("open");if(
   if(busy||!lastPrice||!lastParams)return;
   if(!confirm(money(lastPrice)+" so‘m hamyoningizdan yechilsinmi?"))return;
   busy=true;$("giftolBuy").disabled=true;setMsg("Buyurtma yuborilmoqda…");
-  try{const d=await api("/giftol/order",{method:"POST",body:JSON.stringify(lastParams)});
+  try{const orderRef=(window.crypto?.randomUUID?.()||("ref"+Date.now()+Math.random().toString(36).slice(2))).replace(/-/g,"").slice(0,64);const d=await api("/giftol/order",{method:"POST",body:JSON.stringify({...lastParams,ref:orderRef})});
    if(d.pending)setMsg(d.message);else setMsg("Buyurtma qabul qilindi. Ref: "+d.ref);
    lastPrice=null;lastParams=null;$("giftolPrice").textContent="Narxni hisoblang";await giftolLoadBalance();await loadGiftolOrders();
   }catch(e){setMsg(e.message);$("giftolBuy").disabled=false;}
