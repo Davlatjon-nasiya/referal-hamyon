@@ -152,7 +152,7 @@ module.exports = function registerGiftol({ app, pool }) {
       res.json({ok:true,status,provider});
     } catch(e) { res.status(e.status||502).json({error:e.message}); }
   });
-  pool.query(`CREATE TABLE IF NOT EXISTS giftol_orders(
+  async function init() { await pool.query(`CREATE TABLE IF NOT EXISTS giftol_orders(
     id BIGSERIAL PRIMARY KEY,user_id BIGINT NOT NULL,ref TEXT NOT NULL UNIQUE,service_type TEXT NOT NULL,
     request_data JSONB NOT NULL,amount BIGINT NOT NULL,status TEXT NOT NULL DEFAULT 'processing',
     provider_order_id TEXT,provider_response JSONB,error_text TEXT,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
